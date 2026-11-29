@@ -300,6 +300,41 @@ impl Ctx {
                 )
             }
         }
+        "/checkusername" => {
+            if args.is_empty() {
+                "checkusername|error|Использование: /checkusername <username>".to_string()
+            } else {
+                let candidate = args[0].trim().trim_start_matches('@').to_string();
+                let valid = !candidate.is_empty()
+                    && candidate.len() >= 3
+                    && candidate.len() <= 32
+                    && candidate
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !valid {
+                    "checkusername|invalid|Только латиница, цифры и _, 3-32 символа".to_string()
+                } else {
+                    let taken = match state.db.get().await {
+                        Ok(client) => client
+                            .query_opt(
+                                "SELECT 1 FROM users WHERE LOWER(username) = LOWER($1)",
+                                &[&candidate],
+                            )
+                            .await
+                            .map(|opt| opt.is_some())
+                            .unwrap_or(false),
+                        Err(e) => {
+                            return format!("checkusername|error|{}", e);
+                        }
+                    };
+                    if taken {
+                        format!("checkusername|taken|{}", candidate)
+                    } else {
+                        format!("checkusername|free|{}", candidate)
+                    }
+                }
+            }
+        }
         "/profile" => {
             let target_username = if args.is_empty() {
                 _my_username
