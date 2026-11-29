@@ -110,6 +110,18 @@ impl AppState {
         Ok(rows.into_iter().map(|r| r.get(0)).collect())
     }
 
+    pub async fn group_message_exists(&self, msg_id: i64) -> Result<bool, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT 1 FROM group_messages WHERE id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(row_opt.is_some())
+    }
+
     pub async fn store_group_message(
         &self,
         group_name: &str,

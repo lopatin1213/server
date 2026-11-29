@@ -8,3 +8,7 @@ server.key
 *-firebase-adminsdk-*.json
 /migrate.py
 .env
+run_local.bat
+server.err.log
+server.out.log
+.gigatool/

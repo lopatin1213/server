@@ -4,6 +4,7 @@ use aes_gcm::{
 };
 use log::{error, info, warn};
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +20,30 @@ use crate::senders::{
 use crate::fcm::send_fcm_push_and_cleanup;
 
 impl Ctx {
+    /// Отправляет клиенту 0x0C (инвалидация кэша), если данные в пакете
+    /// ссылаются на несуществующие сущности (сообщение, пользователь, чат).
+    /// Защита от повторов: не чаще одного раза в минуту на сессию.
+    async fn invalidate_cache_if_stale(&self, reason: &str) {
+        {
+            let mut last = match self.session.last_invalidate.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            if let Some(at) = *last
+                && at.elapsed() < std::time::Duration::from_secs(60)
+            {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        warn!(
+            "0x0C: {} (пользователь {})",
+            reason, self.my_username
+        );
+        let pkt = crate::senders::build_invalidate_cache_packet();
+        let _ = self.tx.send(Message::Binary(pkt));
+    }
+
 pub async fn handle_user(&self, data: &[u8]) {
     let rest = &data[1..];
 
@@ -1036,9 +1061,7 @@ pub async fn handle_user(&self, data: &[u8]) {
 
                                 for fcm_tok in fcm_tokens {
 
-                                    let title =
-
-                                        format!("Новое сообщение в канале {}", channel_name);
+                                    let title = channel_name.to_string();
 
                                     let body = content.chars().take(100).collect::<String>();
 
@@ -1160,6 +1183,11 @@ pub async fn handle_edit(&self, data: &[u8]) {
                                         send_system_message(&self.tx, "[Система] Сообщение не найдено")
 
                                             .await;
+
+                                    self.invalidate_cache_if_stale(
+                                        "редактирование несуществующего сообщения",
+                                    )
+                                    .await;
 
                                     return;
 
@@ -1603,6 +1631,11 @@ pub async fn handle_edit(&self, data: &[u8]) {
 
                                             .await;
 
+                                    self.invalidate_cache_if_stale(
+                                        "редактирование несуществующего сообщения канала",
+                                    )
+                                    .await;
+
                                     return;
 
                                 }
@@ -1920,6 +1953,13 @@ pub async fn handle_read(&self, data: &[u8]) {
 
 
 
+                        let found: std::collections::HashSet<i64> =
+                            by_author.values().flatten().copied().collect();
+                        if found.len() < personal_ids.len() {
+                            self.invalidate_cache_if_stale("прочитаны несуществующие сообщения")
+                                .await;
+                        }
+
                         let _ = client.execute("UPDATE messages SET read_at = CURRENT_TIMESTAMP WHERE id = ANY($1) AND read_at IS NULL", &[&personal_ids]).await;
 
 
@@ -2009,6 +2049,15 @@ pub async fn handle_read(&self, data: &[u8]) {
                         }
 
 
+
+                        let found_group_ids: HashSet<i64> =
+                            by_group.values().flatten().copied().collect();
+                        if found_group_ids.len() < group_ids.len() {
+                            self.invalidate_cache_if_stale(
+                                "прочитаны несуществующие сообщения группы",
+                            )
+                            .await;
+                        }
 
                         let _ = client.execute("UPDATE group_messages SET first_read_at = CURRENT_TIMESTAMP WHERE id = ANY($1) AND first_read_at IS NULL", &[&group_ids]).await;
 
@@ -2101,6 +2150,18 @@ pub async fn handle_read(&self, data: &[u8]) {
                         && let Ok(client) = self.state.db.get().await
 
                     {
+
+                        let existing: HashSet<i64> = client
+                            .query("SELECT id FROM channel_messages WHERE id = ANY($1)", &[&channel_ids])
+                            .await
+                            .map(|rows| rows.iter().map(|r| r.get(0)).collect())
+                            .unwrap_or_default();
+                        if existing.len() < channel_ids.len() {
+                            self.invalidate_cache_if_stale(
+                                "прочитаны несуществующие сообщения канала",
+                            )
+                            .await;
+                        }
 
                         let _ = client.execute("INSERT INTO channel_message_views (channel_msg_id, user_id) SELECT unnest($1::bigint[]), $2 ON CONFLICT DO NOTHING", &[&channel_ids, &self.my_user_id]).await;
 
@@ -2491,6 +2552,24 @@ pub async fn handle_delete(&self, data: &[u8]) {
 
 
 
+                                    let exists = self
+                                        .state
+                                        .lookup_personal_message(msg_id)
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                        .is_some();
+                                    if !exists {
+                                        let _ = send_system_message(
+                                            &self.tx,
+                                            "[Система] Сообщение не найдено",
+                                        )
+                                        .await;
+                                        self.invalidate_cache_if_stale("удаление несуществующего сообщения")
+                                            .await;
+                                        return;
+                                    }
+
                                     let del = self.state.delete_message(msg_id).await;
 
                                     if let Err(e) = del {
@@ -2688,6 +2767,11 @@ pub async fn handle_delete(&self, data: &[u8]) {
                                         send_system_message(&self.tx, "[Система] Сообщение не найдено")
 
                                             .await;
+
+                                    self.invalidate_cache_if_stale(
+                                        "удаление несуществующего сообщения канала",
+                                    )
+                                    .await;
 
                                 }
 
@@ -3453,6 +3537,39 @@ pub async fn handle_reaction(&self, data: &[u8]) {
                     let symbol = String::from_utf8_lossy(&rest[offset..offset + sym_len]).to_string();
 
 
+
+                    let target_exists = match kind {
+                        MSG_KIND_PERSONAL => self
+                            .state
+                            .lookup_personal_message(msg_id)
+                            .await
+                            .ok()
+                            .flatten()
+                            .is_some(),
+                        MSG_KIND_GROUP => self
+                            .state
+                            .group_message_exists(msg_id)
+                            .await
+                            .unwrap_or(true),
+                        MSG_KIND_CHANNEL => self
+                            .state
+                            .lookup_channel_message(msg_id)
+                            .await
+                            .ok()
+                            .flatten()
+                            .is_some(),
+                        _ => true,
+                    };
+                    if !target_exists {
+                        let _ = send_system_message(
+                            &self.tx,
+                            "[Система] Сообщение не найдено",
+                        )
+                        .await;
+                        self.invalidate_cache_if_stale("реакция на несуществующее сообщение")
+                            .await;
+                        return;
+                    }
 
                     let _ = self.state.save_reaction(kind, msg_id, &self.my_user_id, &symbol).await;
 

@@ -36,6 +36,7 @@ pub struct Session {
     pub token: OnceLock<String>,
     pub last_msg_time: StdMutex<Instant>, // Маленький лок только для времени
     pub msg_count: AtomicUsize,
+    pub last_invalidate: StdMutex<Option<Instant>>,
 }
 
 impl Session {
@@ -49,6 +50,7 @@ impl Session {
             token: OnceLock::new(),
             last_msg_time: StdMutex::new(Instant::now()),
             msg_count: AtomicUsize::new(0),
+            last_invalidate: StdMutex::new(None),
         }
     }
 
