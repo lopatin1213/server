@@ -925,6 +925,72 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
                 }
             }
         }
+        "register_check" => {
+            let phone = parts.get(1).map(|s| s.trim()).unwrap_or("");
+            let username = parts.get(2).map(|s| s.trim().trim_start_matches('@')).unwrap_or("");
+
+            let phone_dup = if phone.is_empty() {
+                false
+            } else {
+                match state.db.get().await {
+                    Ok(client) => client
+                        .query_opt(
+                            "SELECT 1 FROM users WHERE LOWER(phone) = LOWER($1)",
+                            &[&phone],
+                        )
+                        .await
+                        .map(|opt| opt.is_some())
+                        .unwrap_or(false),
+                    Err(e) => {
+                        let _ = send_system_message(&tx, &format!("[Система] Error: {}", e)).await;
+                        return;
+                    }
+                }
+            };
+
+            // Телефон проверяем первым: без него аккаунт создать нельзя.
+            if phone_dup {
+                let _ = send_system_message(&tx, "reject|phone").await;
+                log::info!("register_check: телефон занят");
+            } else if username.is_empty() {
+                let _ = send_system_message(&tx, "valid|True").await;
+                log::info!("register_check: телефон свободен, username не проверялся");
+            } else {
+                let valid = username.len() >= 3
+                    && username.len() <= 32
+                    && username
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !valid {
+                    let _ = send_system_message(&tx, "reject|invalid").await;
+                    log::info!("register_check: некорректный username");
+                } else {
+                    let username_dup = match state.db.get().await {
+                        Ok(client) => client
+                            .query_opt(
+                                "SELECT 1 FROM users WHERE LOWER(username) = LOWER($1)",
+                                &[&username],
+                            )
+                            .await
+                            .map(|opt| opt.is_some())
+                            .unwrap_or(false),
+                        Err(e) => {
+                            let _ = send_system_message(&tx, &format!("[Система] Error: {}", e))
+                                .await;
+                            return;
+                        }
+                    };
+                    if username_dup {
+                        let _ = send_system_message(&tx, "reject|username").await;
+                        log::info!("register_check: username занят");
+                    } else {
+                        let _ = send_system_message(&tx, "valid|True").await;
+                        log::info!("register_check: оба свободны");
+                    }
+                }
+            }
+            Err(())
+        }
         _ => {
             error!("Неизвестная команда: {}", command);
             let _ = send_system_message(
