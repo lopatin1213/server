@@ -200,6 +200,104 @@ impl Ctx {
                 }
             }
         }
+        "/search" => {
+            if args.is_empty() {
+                "[Система] Использование: /search <запрос>".to_string()
+            } else {
+                let query = args.join(" ");
+                let result: Result<Vec<String>, String> = async {
+                    let client = state.db.get().await.map_err(|e| e.to_string())?;
+                    let pattern = format!("%{}%", query);
+                    let mut out: Vec<String> = Vec::new();
+
+                    // Личные сообщения, где я участник диалога.
+                    let rows = client
+                        .query(
+                            "SELECT m.id, m.sender_id, m.recipient_id, m.content \
+                             FROM messages m \
+                             WHERE (m.sender_id = $1 OR m.recipient_id = $1) AND m.content ILIKE $2 \
+                             ORDER BY m.id DESC LIMIT 20",
+                            &[&my_user_id, &pattern],
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for row in rows {
+                        let id: i64 = row.get(0);
+                        let sender: String = row.get(1);
+                        let content: String = row.get(3);
+                        let sender_name = state.resolve_username(&sender).await;
+                        out.push(format!("Личное|{}|{}|{}", id, sender_name, content));
+                    }
+
+                    // Сообщения групп, в которых я состою.
+                    let rows = client
+                        .query(
+                            "SELECT gm.id, g.username, gm.sender_id, gm.content \
+                             FROM group_messages gm \
+                             JOIN groups g ON gm.group_id = g.id \
+                             JOIN group_members gmem ON gmem.group_id = g.id AND gmem.user_id = $1 \
+                             WHERE gm.content ILIKE $2 \
+                             ORDER BY gm.id DESC LIMIT 20",
+                            &[&my_user_id, &pattern],
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for row in rows {
+                        let id: i64 = row.get(0);
+                        let group_username: String = row.get(1);
+                        let sender: String = row.get(2);
+                        let content: String = row.get(3);
+                        let sender_name = state.resolve_username(&sender).await;
+                        out.push(format!(
+                            "Группа|{}|#{}|{}|{}",
+                            id, group_username, sender_name, content
+                        ));
+                    }
+
+                    // Сообщения каналов, на которые я подписан.
+                    let rows = client
+                        .query(
+                            "SELECT cm.id, c.name, cm.sender_id, cm.content \
+                             FROM channel_messages cm \
+                             JOIN channels c ON cm.channel_id = c.id \
+                             JOIN channel_subscribers cs ON cs.channel_id = c.id AND cs.user_id = $1 \
+                             WHERE cm.content ILIKE $2 \
+                             ORDER BY cm.id DESC LIMIT 20",
+                            &[&my_user_id, &pattern],
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for row in rows {
+                        let id: i64 = row.get(0);
+                        let channel_name: String = row.get(1);
+                        let sender: String = row.get(2);
+                        let content: String = row.get(3);
+                        let sender_name = state.resolve_username(&sender).await;
+                        out.push(format!(
+                            "Канал|{}|&{}|{}|{}",
+                            id, channel_name, sender_name, content
+                        ));
+                    }
+
+                    Ok(out)
+                }.await;
+
+                match result {
+                    Ok(items) => {
+                        if items.is_empty() {
+                            format!("[Система] По запросу «{}» ничего не найдено", query)
+                        } else {
+                            format!(
+                                "[Система] Найдено {}: {}",
+                                items.len(),
+                                items.join(" ;; ")
+                            )
+                        }
+                    }
+                    Err(e) => format!("[Система] Ошибка: {}", e),
+                }
+            }
+        }
         "/pinned" => {
             if args.len() < 2 {
                 "[Система] Использование: /pinned <p|g|c> <чат>".to_string()
