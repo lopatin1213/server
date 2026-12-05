@@ -3275,6 +3275,98 @@ pub async fn handle_logout(&self, data: &[u8]) {
 
 }
 
+pub async fn send_group_state(&self, group: &str) {
+    let group_name = group.trim_start_matches('#').trim_start_matches('&');
+
+    let members = match self.state.get_group_roles(group_name).await {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = send_system_message(&self.tx, &format!("[Система] Ошибка: {}", e)).await;
+            return;
+        }
+    };
+    let raw_perms = self
+        .state
+        .get_group_permissions(group_name)
+        .await
+        .unwrap_or_default();
+
+    let find_perm = |t: &str| -> Option<Vec<String>> {
+        raw_perms
+            .iter()
+            .find(|(k, _)| k == t)
+            .map(|(_, v)| v.clone())
+    };
+
+    let default_user = crate::app_state::AppState::default_user_permissions();
+    let role_perm = |role: &str| -> Vec<String> {
+        if let Some(v) = find_perm(role) {
+            v
+        } else if role == "user" {
+            default_user.clone()
+        } else {
+            Vec::new()
+        }
+    };
+
+    let my_role = self
+        .state
+        .group_role_of(group_name, &self.my_user_id)
+        .await
+        .unwrap_or_default();
+    let can_manage = my_role == "owner" || my_role == "admin";
+
+    const ALL: [&str; 5] = ["write_message", "pin", "profile", "delete", "promote"];
+
+    let mut members_json = Vec::new();
+    for (username, role) in &members {
+        let personal = find_perm(username);
+        let effective: Vec<String> = if role == "owner" {
+            ALL.iter().map(|s| s.to_string()).collect()
+        } else if let Some(list) = personal.clone() {
+            list
+        } else {
+            role_perm(role)
+        };
+        members_json.push(json!({
+            "username": username,
+            "role": role,
+            "personal": personal.is_some(),
+            "permissions": effective,
+        }));
+    }
+
+    let mut my_groups = Vec::new();
+    if let Ok(list) = self.state.get_user_groups(&self.my_user_id).await {
+        for (uname, name, role) in list {
+            my_groups.push(json!({
+                "group": uname,
+                "name": name,
+                "role": role,
+            }));
+        }
+    }
+
+    let payload = json!({
+        "group": group_name,
+        "my_role": my_role,
+        "can_manage": can_manage,
+        "groups": my_groups,
+        "roles": {
+            "admin": role_perm("admin"),
+            "user": role_perm("user"),
+        },
+        "members": members_json,
+    });
+
+    let bytes = payload.to_string().into_bytes();
+    let mut data = Vec::with_capacity(1 + 4 + bytes.len());
+    data.push(MSG_TYPE_GROUP_STATE);
+    data.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    data.extend_from_slice(&bytes);
+    let _ = self.tx.send(Message::Binary(data));
+}
+
 pub async fn handle_command(&self, data: &[u8]) {
     let rest = &data[1..];
 
@@ -3346,7 +3438,13 @@ pub async fn handle_command(&self, data: &[u8]) {
 
                     }
 
-
+                    if cmd.starts_with("/group_state") {
+                        let parts: Vec<&str> = cmd.split_whitespace().collect();
+                        if parts.len() >= 2 {
+                            self.send_group_state(parts[1]).await;
+                        }
+                        return;
+                    }
 
                     if cmd.starts_with("/getmsg") {
 

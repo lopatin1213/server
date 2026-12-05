@@ -20,6 +20,7 @@ pub const MSG_TYPE_TYPING: u8 = 0x09;
 pub const MSG_TYPE_SECURE_COMMAND: u8 = 0x0A;
 pub const MSG_TYPE_REACTION: u8 = 0x0B;
 pub const MSG_TYPE_INVALIDATE_CACHE: u8 = 0x0C;
+pub const MSG_TYPE_GROUP_STATE: u8 = 0x0D;
 
 pub const MSG_KIND_PERSONAL: u8 = 1;
 pub const MSG_KIND_GROUP: u8 = 2;

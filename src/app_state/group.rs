@@ -242,6 +242,12 @@ impl AppState {
                 permission
             ));
         }
+        if permission_type == "user" {
+            return Err(format!(
+                "Базовые права роли user неизменны, право {} выдаётся конкретному человеку",
+                permission
+            ));
+        }
 
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let group_row = client
@@ -330,6 +336,32 @@ impl AppState {
             .await
             .map_err(|e| format!("Ошибка смены роли: {}", e))?;
         Ok(())
+    }
+
+    /// Группы пользователя: (username, name, role).
+    pub async fn get_user_groups(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<(String, String, String)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT g.username, g.name, gm.role FROM groups g \
+                 JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = $1 \
+                 ORDER BY LOWER(g.username)",
+                &[&user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let uname: String = r.get(0);
+                let name: Option<String> = r.get(1);
+                let role: String = r.get(2);
+                (uname, name.unwrap_or_default(), role)
+            })
+            .collect())
     }
 
     /// Список участников с ролями: (username, role).
