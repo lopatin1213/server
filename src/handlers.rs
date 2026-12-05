@@ -2600,7 +2600,17 @@ pub async fn handle_delete(&self, data: &[u8]) {
 
                                     );
 
-                                    let _ = self.tx.send(Message::Binary(pkt.clone()));
+                                    // Рассылаем удаление по всем своим сессиям, а не только
+                                    // в ту, что отправила запрос: иначе на других устройствах
+                                    // автора сообщение остаётся видимым.
+                                    let my_name = self.my_username.clone();
+
+                                    crate::senders::send_to_user_sessions(
+                                        &self.state,
+                                        &my_name,
+                                        pkt.clone(),
+                                    )
+                                    .await;
 
 
 
