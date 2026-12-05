@@ -506,6 +506,78 @@ impl AppState {
         }
     }
 
+    /// Закрепляет личное сообщение. Закрепление общее на диалог,
+    /// поэтому лимит в 5 штук считается на пару участников.
+    pub async fn pin_personal_message(&self, msg_id: i64, user_id: &str) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT sender_id, recipient_id, pinned_at FROM messages WHERE id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let row = row_opt.ok_or_else(|| "Сообщение не найдено".to_string())?;
+
+        let sender: String = row.get(0);
+        let recipient: String = row.get(1);
+        let already: Option<chrono::DateTime<chrono::Utc>> = row.get(2);
+
+        if user_id != sender && user_id != recipient {
+            return Err("Нет доступа к этому сообщению".to_string());
+        }
+        if already.is_some() {
+            return Ok(());
+        }
+
+        let count: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM messages WHERE pinned_at IS NOT NULL \
+                 AND ((sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1))",
+                &[&sender, &recipient],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .get(0);
+
+        if count >= 5 {
+            return Err("В чате уже 5 закреплённых сообщений".to_string());
+        }
+
+        client
+            .execute("UPDATE messages SET pinned_at = NOW() WHERE id = $1", &[&msg_id])
+            .await
+            .map_err(|e| format!("Ошибка закрепления: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn unpin_personal_message(&self, msg_id: i64) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute("UPDATE messages SET pinned_at = NULL WHERE id = $1", &[&msg_id])
+            .await
+            .map_err(|e| format!("Ошибка снятия закрепления: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn get_pinned_personal(
+        &self,
+        user_id: &str,
+        peer_id: &str,
+    ) -> Result<Vec<i64>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT id FROM messages WHERE pinned_at IS NOT NULL \
+                 AND ((sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1)) \
+                 ORDER BY pinned_at",
+                &[&user_id, &peer_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|r| r.get(0)).collect())
+    }
+
     pub async fn delete_message(&self, msg_id: i64) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         client
