@@ -240,6 +240,73 @@ impl AppState {
         }
     }
 
+    /// Закрепляет сообщение канала. Лимит — 5 на канал.
+    pub async fn pin_channel_message(&self, msg_id: i64) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT c.name, cm.pinned_at FROM channel_messages cm \
+                 JOIN channels c ON cm.channel_id = c.id WHERE cm.id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let row = row_opt.ok_or_else(|| "Сообщение не найдено".to_string())?;
+
+        let channel_name: String = row.get(0);
+        let already: Option<chrono::DateTime<chrono::Utc>> = row.get(1);
+        if already.is_some() {
+            return Ok(());
+        }
+
+        let count: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM channel_messages cm JOIN channels c ON cm.channel_id = c.id \
+                 WHERE c.name = $1 AND cm.pinned_at IS NOT NULL",
+                &[&channel_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .get(0);
+
+        if count >= 5 {
+            return Err("В канале уже 5 закреплённых сообщений".to_string());
+        }
+
+        client
+            .execute(
+                "UPDATE channel_messages SET pinned_at = NOW() WHERE id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| format!("Ошибка закрепления: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn unpin_channel_message(&self, msg_id: i64) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute(
+                "UPDATE channel_messages SET pinned_at = NULL WHERE id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| format!("Ошибка снятия закрепления: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn get_pinned_channel(&self, channel_name: &str) -> Result<Vec<i64>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT cm.id FROM channel_messages cm JOIN channels c ON cm.channel_id = c.id \
+                 WHERE c.name = $1 AND cm.pinned_at IS NOT NULL ORDER BY cm.pinned_at",
+                &[&channel_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|r| r.get(0)).collect())
+    }
     pub async fn delete_channel_message(&self, msg_id: i64) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         client
