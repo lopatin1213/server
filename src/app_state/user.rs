@@ -880,4 +880,29 @@ impl AppState {
         }
         Ok(map)
     }
+
+    pub async fn find_user_id_by_username(&self, username: &str) -> Result<Option<String>, String> {
+        let name = username.trim().trim_start_matches('@');
+        if name.is_empty() {
+            return Ok(None);
+        }
+        if let Some(id) = self.username_to_id.get(name) {
+            return Ok(Some(id.clone()));
+        }
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row = client
+            .query_opt("SELECT id FROM users WHERE username = $1", &[&name])
+            .await
+            .map_err(|e| e.to_string())?;
+        match row {
+            Some(r) => {
+                let id: uuid::Uuid = r.get(0);
+                let id = id.to_string();
+                self.username_to_id.insert(name.to_string(), id.clone());
+                self.id_to_username.insert(id.clone(), name.to_string());
+                Ok(Some(id))
+            }
+            None => Ok(None),
+        }
+    }
 }

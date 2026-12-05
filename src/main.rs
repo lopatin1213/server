@@ -14,6 +14,21 @@ use tokio_postgres::NoTls;
 
 use app_state::AppState;
 
+#[cfg(windows)]
+unsafe extern "system" {
+    fn SetConsoleOutputCP(code_page: u32) -> i32;
+    fn SetConsoleCP(code_page: u32) -> i32;
+}
+
+/// Переключает консоль на UTF-8, иначе русский вывод — кракозябры.
+#[cfg(windows)]
+unsafe fn set_utf8_console() {
+    unsafe {
+        SetConsoleOutputCP(65001);
+        SetConsoleCP(65001);
+    }
+}
+
 async fn run_server(
     listener: TcpListener,
     state: Arc<AppState>,
@@ -32,8 +47,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Принудительно загружаем .env (для DB_PASSWORD и PEPPER)
     dotenvy::dotenv_override().ok();
 
-    env_logger::init();
+    // По умолчанию env_logger пишет в stderr; направляем логи в stdout,
+    // чтобы вывод сервера читался как обычный поток.
+    env_logger::Builder::from_default_env()
+        .target(env_logger::Target::Stdout)
+        .init();
 
+    // Windows-консоль по умолчанию в CP866: переключаем на UTF-8,
+    // иначе русские логи читаются как кракозябры.
+    #[cfg(windows)]
+    unsafe {
+        set_utf8_console();
+    }
     // Проверяем наличие секретов перед стартом
     let db_password =
         env::var("DB_PASSWORD").expect("КРИТИЧЕСКАЯ ОШИБКА: DB_PASSWORD не задан в .env!");

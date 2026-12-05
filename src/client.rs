@@ -336,7 +336,152 @@ impl Ctx {
                 }
             }
         }
-        "/group_profile" => {
+        "/group_promote" => {
+            if args.len() < 2 {
+                "[Система] Использование: /group_promote <#группа> <@пользователь>".to_string()
+            } else {
+                let group = args[0].trim_start_matches('#').to_string();
+                let target_name = args[1].trim_start_matches('@').to_string();
+                let my_role = state.group_role_of(&group, my_user_id).await.unwrap_or_default();
+                let allowed = my_role == "owner"
+                    || (my_role == "admin"
+                        && state
+                            .group_has_permission(&group, my_user_id, "promote")
+                            .await
+                            .unwrap_or(false));
+                if !allowed {
+                    "[Система] Нет прав назначать админов".to_string()
+                } else {
+                    match state.find_user_id_by_username(&target_name).await {
+                        Ok(Some(uid)) => match state.set_group_role(&group, &uid, "admin").await {
+                            Ok(_) => format!("[Система] @{} назначен админом #{}", target_name, group),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        Ok(None) => "[Система] Пользователь не найден".to_string(),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+        }
+        "/group_demote" => {
+            if args.len() < 2 {
+                "[Система] Использование: /group_demote <#группа> <@пользователь>".to_string()
+            } else {
+                let group = args[0].trim_start_matches('#').to_string();
+                let target_name = args[1].trim_start_matches('@').to_string();
+                let my_role = state.group_role_of(&group, my_user_id).await.unwrap_or_default();
+                let allowed = my_role == "owner"
+                    || (my_role == "admin"
+                        && state
+                            .group_has_permission(&group, my_user_id, "promote")
+                            .await
+                            .unwrap_or(false));
+                if !allowed {
+                    "[Система] Нет прав снимать админов".to_string()
+                } else {
+                    match state.find_user_id_by_username(&target_name).await {
+                        Ok(Some(uid)) => match state.set_group_role(&group, &uid, "member").await {
+                            Ok(_) => format!("[Система] @{} больше не админ #{}", target_name, group),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        Ok(None) => "[Система] Пользователь не найден".to_string(),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+        }
+        "/group_permission" => {
+            if args.len() < 4 {
+                "[Система] Использование: /group_permission <#группа> <@user|user> <право> <on|off>"
+                    .to_string()
+            } else {
+                let group = args[0].trim_start_matches('#').to_string();
+                let subject = args[1].to_string();
+                let permission = args[2].to_string();
+                let enabled = matches!(args[3].to_lowercase().as_str(), "on" | "1" | "true" | "on");
+                let my_role = state.group_role_of(&group, my_user_id).await.unwrap_or_default();
+                let allowed = my_role == "owner"
+                    || (my_role == "admin"
+                        && state
+                            .group_has_permission(&group, my_user_id, "promote")
+                            .await
+                            .unwrap_or(false));
+                if !allowed {
+                    "[Система] Нет прав изменять права группы".to_string()
+                } else {
+                    let permission_type = if subject.eq_ignore_ascii_case("user") {
+                        Ok("user".to_string())
+                    } else {
+                        match state
+                            .find_user_id_by_username(subject.trim_start_matches('@'))
+                            .await
+                        {
+                            Ok(Some(uid)) => Ok(uid),
+                            Ok(None) => Err("Пользователь не найден".to_string()),
+                            Err(e) => Err(e),
+                        }
+                    };
+                    match permission_type {
+                        Ok(pt) => match state
+                            .set_group_permission(&group, &pt, &permission, enabled)
+                            .await
+                        {
+                            Ok(_) => format!(
+                                "[Система] Право {} для {} в #{}: {}",
+                                permission,
+                                subject,
+                                group,
+                                if enabled { "включено" } else { "выключено" }
+                            ),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+        }
+        "/group_perms" => {
+            if args.is_empty() {
+                "[Система] Использование: /group_perms <#группа>".to_string()
+            } else {
+                let group = args[0].trim_start_matches('#').to_string();
+                match state.get_group_permissions(&group).await {
+                    Ok(list) => {
+                        if list.is_empty() {
+                            format!("[Система] В #{} прав не задано", group)
+                        } else {
+                            let parts: Vec<String> = list
+                                .iter()
+                                .map(|(t, p)| format!("{}: [{}]", t, p.join(", ")))
+                                .collect();
+                            format!("[Система] Права #{}: {}", group, parts.join(" ; "))
+                        }
+                    }
+                    Err(e) => format!("[Система] Ошибка: {}", e),
+                }
+            }
+        }
+        "/group_roles" => {
+            if args.is_empty() {
+                "[Система] Использование: /group_roles <#группа>".to_string()
+            } else {
+                let group = args[0].trim_start_matches('#').to_string();
+                match state.get_group_roles(&group).await {
+                    Ok(list) => {
+                        if list.is_empty() {
+                            format!("[Система] В #{} нет участников", group)
+                        } else {
+                            let parts: Vec<String> = list
+                                .iter()
+                                .map(|(u, r)| format!("@{} ({})", u, r))
+                                .collect();
+                            format!("[Система] Роли #{}: {}", group, parts.join(", "))
+                        }
+                    }
+                    Err(e) => format!("[Система] Ошибка: {}", e),
+                }
+            }
+        }        "/group_profile" => {
             if args.is_empty() {
                 "[Система] Использование: /group_profile <#группа> [описание]".to_string()
             } else {

@@ -288,6 +288,92 @@ impl AppState {
         Ok(())
     }
 
+    /// Роль пользователя в группе: owner | admin | member | "" (не состоит).
+    pub async fn group_role_of(&self, group_name: &str, user_id: &str) -> Result<String, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT gm.role FROM group_members gm JOIN groups g ON gm.group_id = g.id \
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gm.user_id = $2",
+                &[&group_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(row_opt.map(|r| r.get::<_, String>(0)).unwrap_or_default())
+    }
+
+    /// Меняет роль участника. Владельца трогать нельзя.
+    pub async fn set_group_role(
+        &self,
+        group_name: &str,
+        user_id: &str,
+        role: &str,
+    ) -> Result<(), String> {
+        if role != "admin" && role != "member" {
+            return Err("Допустимые роли: admin, member".to_string());
+        }
+        let current = self.group_role_of(group_name, user_id).await?;
+        if current.is_empty() {
+            return Err("Пользователь не состоит в группе".to_string());
+        }
+        if current == "owner" {
+            return Err("Нельзя изменить роль владельца группы".to_string());
+        }
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute(
+                "UPDATE group_members SET role = $3 \
+                 WHERE user_id = $2 AND group_id = (SELECT id FROM groups \
+                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1))",
+                &[&group_name, &user_id, &role],
+            )
+            .await
+            .map_err(|e| format!("Ошибка смены роли: {}", e))?;
+        Ok(())
+    }
+
+    /// Список участников с ролями: (username, role).
+    pub async fn get_group_roles(
+        &self,
+        group_name: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT gm.user_id, gm.role FROM group_members gm JOIN groups g ON gm.group_id = g.id \
+                 WHERE LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1) \
+                 ORDER BY gm.role, gm.joined_at",
+                &[&group_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            let uid: String = r.get(0);
+            let role: String = r.get(1);
+            out.push((self.resolve_username(&uid).await, role));
+        }
+        Ok(out)
+    }
+
+    /// Все записи прав группы: (type, permissions).
+    pub async fn get_group_permissions(
+        &self,
+        group_name: &str,
+    ) -> Result<Vec<(String, Vec<String>)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT gp.type, gp.permissions FROM group_permissions gp \
+                 JOIN groups g ON gp.group_id = g.id \
+                 WHERE LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1) \
+                 ORDER BY gp.type",
+                &[&group_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
     pub async fn delete_group_message(&self, msg_id: i64) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         client
