@@ -5,7 +5,30 @@ use super::core::AppState;
 
 impl AppState {
     // ---- Группы ----
-    pub async fn create_group(&self, name: &str, creator_id: &str) -> Result<(), String> {
+
+    /// Проверяет формат username группы: латиница, цифры, подчёркивание, 3-32 символа.
+    pub fn is_valid_group_username(username: &str) -> bool {
+        let len = username.chars().count();
+        (3..=32).contains(&len)
+            && username
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
+
+    /// Создаёт группу. Первый аргумент — username-ссылка (идентификатор),
+    /// второй — отображаемое название.
+    pub async fn create_group(
+        &self,
+        username: &str,
+        display_name: &str,
+        creator_id: &str,
+    ) -> Result<(), String> {
+        if !Self::is_valid_group_username(username) {
+            return Err(
+                "username группы: 3-32 символа, только латиница, цифры и _".to_string(),
+            );
+        }
+
         let group_id = Uuid::new_v4().to_string();
         let mut client = self.db.get().await.map_err(|e| e.to_string())?;
         let tx = client
@@ -13,9 +36,21 @@ impl AppState {
             .await
             .map_err(|e| format!("Ошибка старта транзакции: {}", e))?;
 
+        let taken = tx
+            .query_opt(
+                "SELECT 1 FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                &[&username],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        if taken.is_some() {
+            return Err("Такой username группы уже занят".to_string());
+        }
+
         tx.execute(
-            "INSERT INTO groups (id, name, creator_id) VALUES ($1, $2, $3)",
-            &[&group_id, &name, &creator_id],
+            "INSERT INTO groups (id, name, username, creator_id) VALUES ($1, $2, $3, $4)",
+            &[&group_id, &display_name, &username, &creator_id],
         )
         .await
         .map_err(|e| format!("Ошибка создания группы: {}", e))?;
@@ -36,7 +71,7 @@ impl AppState {
     pub async fn join_group(&self, group_name: &str, user_id: &str) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt("SELECT id FROM groups WHERE name = $1", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -55,7 +90,7 @@ impl AppState {
     pub async fn leave_group(&self, group_name: &str, user_id: &str) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt("SELECT id FROM groups WHERE name = $1", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -79,7 +114,7 @@ impl AppState {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
             .query_opt(
-                "SELECT creator_id FROM groups WHERE name = $1",
+                "SELECT creator_id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
                 &[&group_name],
             )
             .await
@@ -91,7 +126,7 @@ impl AppState {
                 return Ok(false); // Не владелец
             }
             client
-                .execute("DELETE FROM groups WHERE name = $1", &[&group_name])
+                .execute("DELETE FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
                 .await
                 .map_err(|e| format!("Ошибка удаления группы: {}", e))?;
             Ok(true)
@@ -103,7 +138,7 @@ impl AppState {
     pub async fn get_group_members(&self, group_name: &str) -> Result<Vec<String>, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let rows = client.query(
-            "SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE g.name = $1",
+            "SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1))",
             &[&group_name],
         ).await.map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -149,7 +184,7 @@ impl AppState {
             .query_opt(
                 "SELECT permissions FROM group_permissions gp \
                  JOIN groups g ON gp.group_id = g.id \
-                 WHERE g.name = $1 AND gp.type = $2",
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gp.type = $2",
                 &[&group_name, &user_id],
             )
             .await
@@ -166,7 +201,7 @@ impl AppState {
             .query_opt(
                 "SELECT permissions FROM group_permissions gp \
                  JOIN groups g ON gp.group_id = g.id \
-                 WHERE g.name = $1 AND gp.type = 'user'",
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gp.type = 'user'",
                 &[&group_name],
             )
             .await
@@ -210,7 +245,7 @@ impl AppState {
 
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let group_row = client
-            .query_opt("SELECT id FROM groups WHERE name = $1", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Группа не найдена".to_string())?;
@@ -284,7 +319,7 @@ impl AppState {
     ) -> Result<i64, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt("SELECT id FROM groups WHERE name = $1", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| format!("Ошибка выполнения: {}", e))?;
 

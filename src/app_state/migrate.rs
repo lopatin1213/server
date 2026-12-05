@@ -163,6 +163,21 @@ impl AppState {
                 PRIMARY KEY (group_id, type)
             );
 
+            -- Группа получает username-ссылку: обязательный, без пробелов,
+            -- используется как идентификатор вида #username.
+            ALTER TABLE groups ADD COLUMN IF NOT EXISTS username TEXT;
+            ALTER TABLE groups ADD COLUMN IF NOT EXISTS description TEXT;
+            UPDATE groups SET username = LOWER(REGEXP_REPLACE(name, '[^A-Za-z0-9_]', '_'))
+                WHERE username IS NULL;
+            UPDATE groups SET username = username || '_' || SUBSTRING(id, 1, 8)
+                WHERE username ~ '^_+$' OR username IN (SELECT username FROM groups GROUP BY username HAVING COUNT(*) > 1);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_username ON groups(LOWER(username));
+
+            -- Закреплённые сообщения: NULL = не закреплено.
+            ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+            ALTER TABLE group_messages ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+            ALTER TABLE channel_messages ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+
             CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
             CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id);
             CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id);

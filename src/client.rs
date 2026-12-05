@@ -78,11 +78,22 @@ impl Ctx {
     match cmd_name {
         "/creategroup" => {
             if args.is_empty() {
-                "[Система] Использование: /creategroup <название>".to_string()
+                "[Система] Использование: /creategroup <username> [название]".to_string()
             } else {
-                let group_name = args.join(" ");
-                match state.create_group(&group_name, my_user_id).await {
-                    Ok(_) => format!("[Система] Группа {} создана", group_name),
+                let username = args[0].trim_start_matches('#').to_string();
+                let display_name = if args.len() > 1 {
+                    args[1..].join(" ")
+                } else {
+                    username.clone()
+                };
+                match state
+                    .create_group(&username, &display_name, my_user_id)
+                    .await
+                {
+                    Ok(_) => format!(
+                        "[Система] Группа {} создана. Ссылка: #{}",
+                        display_name, username
+                    ),
                     Err(e) => format!("[Система] Ошибка: {}", e),
                 }
             }
@@ -138,18 +149,33 @@ impl Ctx {
             let uid = my_user_id.to_string();
             let result: Result<Vec<String>, String> = async {
                 let client = state.db.get().await.map_err(|e| e.to_string())?;
-                let rows = client.query("SELECT g.name, g.creator_id, (SELECT 1 FROM group_members gm WHERE gm.group_id = g.id AND gm.user_id = $1) AS is_member FROM groups g ORDER BY g.name", &[&uid]).await.map_err(|e| e.to_string())?;
+                let rows = client
+                    .query(
+                        "SELECT g.username, g.name, g.creator_id, \
+                         (SELECT 1 FROM group_members gm WHERE gm.group_id = g.id AND gm.user_id = $1) AS is_member \
+                         FROM groups g ORDER BY LOWER(g.username)",
+                        &[&uid],
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let mut groups = Vec::new();
                 for row in rows {
-                    let name: String = row.get(0);
-                    let creator_id: String = row.get(1);
-                    let is_member: Option<i32> = row.get(2);
-                    groups.push((name, creator_id, is_member.is_some()));
+                    let username: String = row.get(0);
+                    let name: String = row.get(1);
+                    let creator_id: String = row.get(2);
+                    let is_member: Option<i32> = row.get(3);
+                    groups.push((username, name, creator_id, is_member.is_some()));
                 }
                 let mut out = Vec::new();
-                for (name, cid, is_member) in groups {
+                for (username, name, cid, is_member) in groups {
                     let creator_name = state.resolve_username(&cid).await;
-                    out.push(format!("{}|{}|{}", name, creator_name, if is_member { "1" } else { "0" }));
+                    out.push(format!(
+                        "#{}|{}|{}|{}",
+                        username,
+                        name,
+                        creator_name,
+                        if is_member { "1" } else { "0" }
+                    ));
                 }
                 Ok(out)
             }.await;
