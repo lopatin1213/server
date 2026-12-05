@@ -110,6 +110,84 @@ impl AppState {
         Ok(rows.into_iter().map(|r| r.get(0)).collect())
     }
 
+    /// Возвращает (группа, отправитель, роль пользователя в группе), если сообщение есть.
+    /// Роль пустая, если пользователь не состоит в группе.
+    pub async fn lookup_group_message_for(
+        &self,
+        msg_id: i64,
+        user_id: &str,
+    ) -> Result<Option<(String, String, String)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT g.name, gm.sender_id, COALESCE(gmem.role, '') \
+                 FROM group_messages gm \
+                 JOIN groups g ON gm.group_id = g.id \
+                 LEFT JOIN group_members gmem ON gmem.group_id = gm.group_id AND gmem.user_id = $2 \
+                 WHERE gm.id = $1",
+                &[&msg_id, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(row_opt.map(|r| (r.get(0), r.get(1), r.get(2))))
+    }
+
+    /// Права пользователя на действие в группе.
+    ///
+    /// Персональная запись (`type = user_id`) главнее ролевой (`type = 'user'`):
+    /// если она есть, ролевая не применяется.
+    pub async fn group_has_permission(
+        &self,
+        group_name: &str,
+        user_id: &str,
+        permission: &str,
+    ) -> Result<bool, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT permissions FROM group_permissions gp \
+                 JOIN groups g ON gp.group_id = g.id \
+                 WHERE g.name = $1 AND gp.type = $2",
+                &[&group_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let perms: Option<Vec<String>> = row_opt
+            .map(|r| r.get::<_, Vec<String>>(0))
+            .or_else(|| None);
+        if let Some(list) = perms {
+            return Ok(list.iter().any(|p| p == permission));
+        }
+
+        let row_role = client
+            .query_opt(
+                "SELECT permissions FROM group_permissions gp \
+                 JOIN groups g ON gp.group_id = g.id \
+                 WHERE g.name = $1 AND gp.type = 'user'",
+                &[&group_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        Ok(row_role
+            .map(|r| {
+                r.get::<_, Vec<String>>(0)
+                    .iter()
+                    .any(|p| p == permission)
+            })
+            .unwrap_or(false))
+    }
+
+    pub async fn delete_group_message(&self, msg_id: i64) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute("DELETE FROM group_messages WHERE id = $1", &[&msg_id])
+            .await
+            .map_err(|e| format!("Ошибка удаления группового сообщения: {}", e))?;
+        Ok(())
+    }
+
     pub async fn group_message_exists(&self, msg_id: i64) -> Result<bool, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client

@@ -2680,15 +2680,100 @@ pub async fn handle_delete(&self, data: &[u8]) {
 
                         MSG_KIND_GROUP => {
 
-                            let _ = send_system_message(
+                            let lookup = self
+                                .state
+                                .lookup_group_message_for(msg_id, &self.my_user_id)
+                                .await;
 
-                                &self.tx,
+                            match lookup {
 
-                                "[Система] Удаление у всех в группах пока не поддерживается",
+                                Ok(Some((group_name, sender_id, role))) => {
 
-                            )
+                                    // Автор своих сообщений и владелец группы удаляют всегда,
+                                    // остальным нужно право delete_messages.
+                                    let mut allowed = sender_id == self.my_user_id || role == "owner";
 
-                            .await;
+                                    if !allowed {
+                                        match self
+                                            .state
+                                            .group_has_permission(
+                                                &group_name,
+                                                &self.my_user_id,
+                                                "delete_messages",
+                                            )
+                                            .await
+                                        {
+                                            Ok(v) => allowed = v,
+                                            Err(e) => {
+                                                let _ = send_system_message(
+                                                    &self.tx,
+                                                    &format!("[Система] {}", e),
+                                                )
+                                                .await;
+                                                return;
+                                            }
+                                        }
+                                    }
+
+                                    if !allowed {
+                                        let _ = send_system_message(
+                                            &self.tx,
+                                            "[Система] Нет прав на удаление сообщений в этой группе",
+                                        )
+                                        .await;
+                                        return;
+                                    }
+
+                                    if let Err(e) = self.state.delete_group_message(msg_id).await {
+                                        let _ = send_system_message(
+                                            &self.tx,
+                                            &format!("[Система] Ошибка удаления: {}", e),
+                                        )
+                                        .await;
+                                        return;
+                                    }
+
+                                    let member_ids = self
+                                        .state
+                                        .get_group_members(&group_name)
+                                        .await
+                                        .unwrap_or_default();
+
+                                    let pkt = crate::senders::build_delete_packet(
+                                        msg_id,
+                                        kind,
+                                        MSG_DELETE_FOR_ALL,
+                                    );
+
+                                    let sessions: Vec<Arc<Session>> =
+                                        self.state.sessions.iter().map(|r| r.value().clone()).collect();
+
+                                    for s in sessions {
+                                        if let Some(uid) = s.user_id.get()
+                                            && member_ids.contains(uid)
+                                        {
+                                            let _ = s.tx.send(Message::Binary(pkt.clone()));
+                                        }
+                                    }
+
+                                }
+
+                                Ok(None) => {
+                                    let _ =
+                                        send_system_message(&self.tx, "[Система] Сообщение не найдено")
+                                            .await;
+                                    self.invalidate_cache_if_stale(
+                                        "удаление несуществующего сообщения группы",
+                                    )
+                                    .await;
+                                }
+
+                                Err(e) => {
+                                    let _ =
+                                        send_system_message(&self.tx, &format!("[Система] {}", e)).await;
+                                }
+
+                            }
 
                         }
 

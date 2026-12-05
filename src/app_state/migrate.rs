@@ -156,6 +156,12 @@ impl AppState {
                 created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (kind, msg_id, user_id)
             );
+            CREATE TABLE IF NOT EXISTS group_permissions (
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                type TEXT NOT NULL,
+                permissions TEXT[] NOT NULL DEFAULT '{}',
+                PRIMARY KEY (group_id, type)
+            );
 
             CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
             CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id);
