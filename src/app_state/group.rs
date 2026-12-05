@@ -297,6 +297,120 @@ impl AppState {
         Ok(())
     }
 
+    /// Закрепляет сообщение в группе. Лимит — 5 на группу.
+    pub async fn pin_group_message(&self, msg_id: i64, user_id: &str) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT g.username, gm.pinned_at FROM group_messages gm \
+                 JOIN groups g ON gm.group_id = g.id WHERE gm.id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let row = row_opt.ok_or_else(|| "Сообщение не найдено".to_string())?;
+
+        let username: String = row.get(0);
+        let already: Option<chrono::DateTime<chrono::Utc>> = row.get(1);
+        if already.is_some() {
+            return Ok(());
+        }
+
+        let member = client
+            .query_opt(
+                "SELECT 1 FROM group_members gm JOIN groups g ON gm.group_id = g.id \
+                 WHERE LOWER(g.username) = LOWER($1) AND gm.user_id = $2",
+                &[&username, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if member.is_none() {
+            return Err("Вы не состоите в этой группе".to_string());
+        }
+
+        let count: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM group_messages gm JOIN groups g ON gm.group_id = g.id \
+                 WHERE LOWER(g.username) = LOWER($1) AND gm.pinned_at IS NOT NULL",
+                &[&username],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .get(0);
+
+        if count >= 5 {
+            return Err("В группе уже 5 закреплённых сообщений".to_string());
+        }
+
+        client
+            .execute(
+                "UPDATE group_messages SET pinned_at = NOW() WHERE id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| format!("Ошибка закрепления: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn unpin_group_message(&self, msg_id: i64) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute(
+                "UPDATE group_messages SET pinned_at = NULL WHERE id = $1",
+                &[&msg_id],
+            )
+            .await
+            .map_err(|e| format!("Ошибка снятия закрепления: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn get_pinned_group(&self, group_username: &str) -> Result<Vec<i64>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT gm.id FROM group_messages gm JOIN groups g ON gm.group_id = g.id \
+                 WHERE LOWER(g.username) = LOWER($1) AND gm.pinned_at IS NOT NULL \
+                 ORDER BY gm.pinned_at",
+                &[&group_username],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|r| r.get(0)).collect())
+    }
+
+    /// Возвращает (username, название, описание, создатель) либо None.
+    pub async fn get_group_profile(
+        &self,
+        group_username: &str,
+    ) -> Result<Option<(String, String, Option<String>, String)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT username, name, description, creator_id FROM groups \
+                 WHERE LOWER(username) = LOWER($1)",
+                &[&group_username],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(row_opt.map(|r| (r.get(0), r.get(1), r.get(2), r.get(3))))
+    }
+
+    pub async fn set_group_description(
+        &self,
+        group_username: &str,
+        description: &str,
+    ) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute(
+                "UPDATE groups SET description = $2 WHERE LOWER(username) = LOWER($1)",
+                &[&group_username, &description],
+            )
+            .await
+            .map_err(|e| format!("Ошибка сохранения описания: {}", e))?;
+        Ok(())
+    }
+
     pub async fn group_message_exists(&self, msg_id: i64) -> Result<bool, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
