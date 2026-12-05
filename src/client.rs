@@ -120,6 +120,166 @@ impl Ctx {
                 }
             }
         }
+        "/pin" => {
+            if args.len() < 2 {
+                "[Система] Использование: /pin <p|g|c> <id>".to_string()
+            } else {
+                match args[1].parse::<i64>() {
+                    Ok(msg_id) => match args[0] {
+                        "p" => match state.pin_personal_message(msg_id, my_user_id).await {
+                            Ok(_) => format!("[Система] Сообщение {} закреплено", msg_id),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        "g" => match state.lookup_group_message_for(msg_id, my_user_id).await {
+                            Ok(Some((group, _sender, role))) => {
+                                let mut allowed = role == "owner";
+                                if !allowed {
+                                    allowed = state
+                                        .group_has_permission(&group, my_user_id, "pin")
+                                        .await
+                                        .unwrap_or(false);
+                                }
+                                if !allowed {
+                                    "[Система] Нет прав закреплять сообщения в этой группе"
+                                        .to_string()
+                                } else {
+                                    match state.pin_group_message(msg_id, my_user_id).await {
+                                        Ok(_) => format!(
+                                            "[Система] Сообщение {} закреплено в #{}",
+                                            msg_id, group
+                                        ),
+                                        Err(e) => format!("[Система] Ошибка: {}", e),
+                                    }
+                                }
+                            }
+                            Ok(None) => "[Система] Сообщение не найдено".to_string(),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        "c" => match state.lookup_channel_message(msg_id).await {
+                            Ok(Some((channel, creator, _sender))) => {
+                                if creator != my_user_id.to_string() {
+                                    "[Система] Закреплять сообщения может только владелец канала"
+                                        .to_string()
+                                } else {
+                                    match state.pin_channel_message(msg_id).await {
+                                        Ok(_) => format!(
+                                            "[Система] Сообщение {} закреплено в &{}",
+                                            msg_id, channel
+                                        ),
+                                        Err(e) => format!("[Система] Ошибка: {}", e),
+                                    }
+                                }
+                            }
+                            Ok(None) => "[Система] Сообщение не найдено".to_string(),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        _ => "[Система] Использование: /pin <p|g|c> <id>".to_string(),
+                    },
+                    Err(_) => "[Система] id должен быть числом".to_string(),
+                }
+            }
+        }
+        "/unpin" => {
+            if args.len() < 2 {
+                "[Система] Использование: /unpin <p|g|c> <id>".to_string()
+            } else {
+                match args[1].parse::<i64>() {
+                    Ok(msg_id) => {
+                        let res = match args[0] {
+                            "p" => state.unpin_personal_message(msg_id).await,
+                            "g" => state.unpin_group_message(msg_id).await,
+                            "c" => state.unpin_channel_message(msg_id).await,
+                            _ => Err("Использование: /unpin <p|g|c> <id>".to_string()),
+                        };
+                        match res {
+                            Ok(_) => format!("[Система] Сообщение {} откреплено", msg_id),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                    Err(_) => "[Система] id должен быть числом".to_string(),
+                }
+            }
+        }
+        "/pinned" => {
+            if args.len() < 2 {
+                "[Система] Использование: /pinned <p|g|c> <чат>".to_string()
+            } else {
+                let chat = args[1].trim_start_matches('#').trim_start_matches('&');
+                match args[0] {
+                    "p" => {
+                        let client = match state.db.get().await {
+                            Ok(c) => c,
+                            Err(e) => return format!("[Система] Ошибка: {}", e),
+                        };
+                        let row = client
+                            .query_opt("SELECT id FROM users WHERE LOWER(username) = LOWER($1)", &[&chat])
+                            .await;
+                        match row {
+                            Ok(Some(r)) => {
+                                let peer_id: String = r.get(0);
+                                match state.get_pinned_personal(my_user_id, &peer_id).await {
+                                    Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+                                    Err(e) => format!("[Система] Ошибка: {}", e),
+                                }
+                            }
+                            Ok(None) => "[Система] Пользователь не найден".to_string(),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                    "g" => match state.get_pinned_group(chat).await {
+                        Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    },
+                    "c" => match state.get_pinned_channel(chat).await {
+                        Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    },
+                    _ => "[Система] Использование: /pinned <p|g|c> <чат>".to_string(),
+                }
+            }
+        }
+        "/group_profile" => {
+            if args.is_empty() {
+                "[Система] Использование: /group_profile <#группа> [описание]".to_string()
+            } else {
+                let group_username = args[0].trim_start_matches('#').to_string();
+                if args.len() > 1 {
+                    let description = args[1..].join(" ");
+                    let lookup = state.lookup_group_message_for(0, my_user_id).await;
+                    let _ = lookup;
+                    let is_owner = state
+                        .group_has_permission(&group_username, my_user_id, "profile")
+                        .await
+                        .unwrap_or(false);
+                    if !is_owner {
+                        "[Система] Нет прав на изменение профиля группы".to_string()
+                    } else {
+                        match state
+                            .set_group_description(&group_username, &description)
+                            .await
+                        {
+                            Ok(_) => format!("[Система] Описание группы #{} обновлено", group_username),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                } else {
+                    match state.get_group_profile(&group_username).await {
+                        Ok(Some((username, name, description, creator_id))) => {
+                            let creator = state.resolve_username(&creator_id).await;
+                            format!(
+                                "[Система] #{} | {} | {} | создатель: {}",
+                                username,
+                                name,
+                                description.unwrap_or_else(|| "без описания".to_string()),
+                                creator
+                            )
+                        }
+                        Ok(None) => "[Система] Группа не найдена".to_string(),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+        }
         "/groupmembers" => {
             if args.is_empty() {
                 "[Система] Использование: /groupmembers <название>".to_string()
