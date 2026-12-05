@@ -186,6 +186,15 @@ impl AppState {
             CREATE INDEX IF NOT EXISTS idx_fcm_user ON fcm_tokens(user_id);
             CREATE INDEX IF NOT EXISTS idx_fcm_session ON fcm_tokens(session_token);
             CREATE INDEX IF NOT EXISTS idx_hidden_user ON hidden_messages(user_id);
+            -- Поиск по сообщениям через ILIKE: pg_trgm + GIN ускоряют
+            -- подстрочный поиск без полного перебора таблиц.
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
+            CREATE INDEX IF NOT EXISTS idx_messages_content_trgm
+                ON messages USING GIN (content gin_trgm_ops);
+            CREATE INDEX IF NOT EXISTS idx_group_messages_content_trgm
+                ON group_messages USING GIN (content gin_trgm_ops);
+            CREATE INDEX IF NOT EXISTS idx_channel_messages_content_trgm
+                ON channel_messages USING GIN (content gin_trgm_ops);
         "#;
 
         client
