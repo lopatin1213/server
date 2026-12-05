@@ -135,7 +135,9 @@ impl AppState {
     /// Права пользователя на действие в группе.
     ///
     /// Персональная запись (`type = user_id`) главнее ролевой (`type = 'user'`):
-    /// если она есть, ролевая не применяется.
+    /// если она есть, ролевая не применяется. Отсюда же работает отзыв права:
+    /// у роли `user` есть `write_message` по умолчанию, а персональная запись
+    /// без него этот доступ человеку забирает.
     pub async fn group_has_permission(
         &self,
         group_name: &str,
@@ -177,6 +179,78 @@ impl AppState {
                     .any(|p| p == permission)
             })
             .unwrap_or(false))
+    }
+
+    /// Права по умолчанию для роли `user`.
+    ///
+    /// `write_message` неотчуждаемо от роли: его нельзя выдать роли,
+    /// только забрать у конкретного человека персональной записью.
+    pub fn default_user_permissions() -> Vec<String> {
+        vec!["write_message".to_string()]
+    }
+
+    /// Выдаёт или отзывает право, не затрагивая остальные.
+    ///
+    /// `type` — `'user'` для роли либо `member_id` конкретного участника.
+    /// Для роли `user` запрещено выдавать `delete` и `promote`.
+    pub async fn set_group_permission(
+        &self,
+        group_name: &str,
+        permission_type: &str,
+        permission: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        if permission_type == "user" && enabled && (permission == "delete" || permission == "promote")
+        {
+            return Err(format!(
+                "Право {} нельзя выдать роли user, только конкретному человеку",
+                permission
+            ));
+        }
+
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let group_row = client
+            .query_opt("SELECT id FROM groups WHERE name = $1", &[&group_name])
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Группа не найдена".to_string())?;
+        let group_id: String = group_row.get(0);
+
+        let current: Vec<String> = client
+            .query_opt(
+                "SELECT permissions FROM group_permissions WHERE group_id = $1 AND type = $2",
+                &[&group_id, &permission_type],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r| r.get::<_, Vec<String>>(0))
+            .unwrap_or_else(|| {
+                if permission_type == "user" {
+                    Self::default_user_permissions()
+                } else {
+                    Vec::new()
+                }
+            });
+
+        let mut perms = current;
+        let already = perms.iter().any(|p| p == permission);
+
+        match (enabled, already) {
+            (true, true) | (false, false) => return Ok(()),
+            (true, false) => perms.push(permission.to_string()),
+            (false, true) => perms.retain(|p| p != permission),
+        }
+
+        client
+            .execute(
+                "INSERT INTO group_permissions (group_id, type, permissions) VALUES ($1, $2, $3) \
+                 ON CONFLICT (group_id, type) DO UPDATE SET permissions = EXCLUDED.permissions",
+                &[&group_id, &permission_type, &perms],
+            )
+            .await
+            .map_err(|e| format!("Ошибка сохранения прав: {}", e))?;
+
+        Ok(())
     }
 
     pub async fn delete_group_message(&self, msg_id: i64) -> Result<(), String> {
