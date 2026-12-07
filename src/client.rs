@@ -68,144 +68,144 @@ impl Ctx {
         let state = &self.state;
         let session = &self.session;
         let cmd_parts: Vec<&str> = cmd.split_whitespace().collect();
-    if cmd_parts.is_empty() {
-        return String::new();
-    }
+        if cmd_parts.is_empty() {
+            return String::new();
+        }
 
-    let cmd_name = cmd_parts[0];
-    let args = &cmd_parts[1..];
+        let cmd_name = cmd_parts[0];
+        let args = &cmd_parts[1..];
 
-    match cmd_name {
-        "/creategroup" => {
-            if args.is_empty() {
-                "[Система] Использование: /creategroup <username> [название]".to_string()
-            } else {
-                let username = args[0].trim_start_matches('#').to_string();
-                let display_name = if args.len() > 1 {
-                    args[1..].join(" ")
+        match cmd_name {
+            "/creategroup" => {
+                if args.is_empty() {
+                    "[Система] Использование: /creategroup <username> [название]".to_string()
                 } else {
-                    username.clone()
-                };
-                match state
-                    .create_group(&username, &display_name, my_user_id)
-                    .await
-                {
-                    Ok(_) => format!(
-                        "[Система] Группа {} создана. Ссылка: #{}",
-                        display_name, username
-                    ),
-                    Err(e) => format!("[Система] Ошибка: {}", e),
-                }
-            }
-        }
-        "/joingroup" => {
-            if args.is_empty() {
-                "[Система] Использование: /joingroup <название>".to_string()
-            } else {
-                let group_name = args.join(" ");
-                match state.join_group(&group_name, my_user_id).await {
-                    Ok(_) => format!("[Система] Вы присоединились к группе {}", group_name),
-                    Err(e) => format!("[Система] Ошибка: {}", e),
-                }
-            }
-        }
-        "/leavegroup" => {
-            if args.is_empty() {
-                "[Система] Использование: /leavegroup <название>".to_string()
-            } else {
-                let group_name = args.join(" ");
-                match state.leave_group(&group_name, my_user_id).await {
-                    Ok(_) => format!("[Система] Вы покинули группу {}", group_name),
-                    Err(e) => format!("[Система] Ошибка: {}", e),
-                }
-            }
-        }
-        "/pin" => {
-            if args.len() < 2 {
-                "[Система] Использование: /pin <p|g|c> <id>".to_string()
-            } else {
-                match args[1].parse::<i64>() {
-                    Ok(msg_id) => match args[0] {
-                        "p" => match state.pin_personal_message(msg_id, my_user_id).await {
-                            Ok(_) => format!("[Система] Сообщение {} закреплено", msg_id),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
-                        "g" => match state.lookup_group_message_for(msg_id, my_user_id).await {
-                            Ok(Some((group, _sender, role))) => {
-                                let mut allowed = role == "owner";
-                                if !allowed {
-                                    allowed = state
-                                        .group_has_permission(&group, my_user_id, "pin")
-                                        .await
-                                        .unwrap_or(false);
-                                }
-                                if !allowed {
-                                    "[Система] Нет прав закреплять сообщения в этой группе"
-                                        .to_string()
-                                } else {
-                                    match state.pin_group_message(msg_id, my_user_id).await {
-                                        Ok(_) => format!(
-                                            "[Система] Сообщение {} закреплено в #{}",
-                                            msg_id, group
-                                        ),
-                                        Err(e) => format!("[Система] Ошибка: {}", e),
-                                    }
-                                }
-                            }
-                            Ok(None) => "[Система] Сообщение не найдено".to_string(),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
-                        "c" => match state.lookup_channel_message(msg_id).await {
-                            Ok(Some((channel, creator, _sender))) => {
-                                if creator != my_user_id.to_string() {
-                                    "[Система] Закреплять сообщения может только владелец канала"
-                                        .to_string()
-                                } else {
-                                    match state.pin_channel_message(msg_id).await {
-                                        Ok(_) => format!(
-                                            "[Система] Сообщение {} закреплено в &{}",
-                                            msg_id, channel
-                                        ),
-                                        Err(e) => format!("[Система] Ошибка: {}", e),
-                                    }
-                                }
-                            }
-                            Ok(None) => "[Система] Сообщение не найдено".to_string(),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
-                        _ => "[Система] Использование: /pin <p|g|c> <id>".to_string(),
-                    },
-                    Err(_) => "[Система] id должен быть числом".to_string(),
-                }
-            }
-        }
-        "/unpin" => {
-            if args.len() < 2 {
-                "[Система] Использование: /unpin <p|g|c> <id>".to_string()
-            } else {
-                match args[1].parse::<i64>() {
-                    Ok(msg_id) => {
-                        let res = match args[0] {
-                            "p" => state.unpin_personal_message(msg_id).await,
-                            "g" => state.unpin_group_message(msg_id).await,
-                            "c" => state.unpin_channel_message(msg_id).await,
-                            _ => Err("Использование: /unpin <p|g|c> <id>".to_string()),
-                        };
-                        match res {
-                            Ok(_) => format!("[Система] Сообщение {} откреплено", msg_id),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        }
+                    let username = args[0].trim_start_matches('#').to_string();
+                    let display_name = if args.len() > 1 {
+                        args[1..].join(" ")
+                    } else {
+                        username.clone()
+                    };
+                    match state
+                        .create_group(&username, &display_name, my_user_id)
+                        .await
+                    {
+                        Ok(_) => format!(
+                            "[Система] Группа {} создана. Ссылка: #{}",
+                            display_name, username
+                        ),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
                     }
-                    Err(_) => "[Система] id должен быть числом".to_string(),
                 }
             }
-        }
-        "/search" => {
-            if args.is_empty() {
-                "[Система] Использование: /search <запрос>".to_string()
-            } else {
-                let query = args.join(" ");
-                let result: Result<Vec<String>, String> = async {
+            "/joingroup" => {
+                if args.is_empty() {
+                    "[Система] Использование: /joingroup <название>".to_string()
+                } else {
+                    let group_name = args.join(" ");
+                    match state.join_group(&group_name, my_user_id).await {
+                        Ok(_) => format!("[Система] Вы присоединились к группе {}", group_name),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+            "/leavegroup" => {
+                if args.is_empty() {
+                    "[Система] Использование: /leavegroup <название>".to_string()
+                } else {
+                    let group_name = args.join(" ");
+                    match state.leave_group(&group_name, my_user_id).await {
+                        Ok(_) => format!("[Система] Вы покинули группу {}", group_name),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+            "/pin" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /pin <p|g|c> <id>".to_string()
+                } else {
+                    match args[1].parse::<i64>() {
+                        Ok(msg_id) => match args[0] {
+                            "p" => match state.pin_personal_message(msg_id, my_user_id).await {
+                                Ok(_) => format!("[Система] Сообщение {} закреплено", msg_id),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            },
+                            "g" => match state.lookup_group_message_for(msg_id, my_user_id).await {
+                                Ok(Some((group, _sender, role))) => {
+                                    let mut allowed = role == "owner";
+                                    if !allowed {
+                                        allowed = state
+                                            .group_has_permission(&group, my_user_id, "pin")
+                                            .await
+                                            .unwrap_or(false);
+                                    }
+                                    if !allowed {
+                                        "[Система] Нет прав закреплять сообщения в этой группе"
+                                            .to_string()
+                                    } else {
+                                        match state.pin_group_message(msg_id, my_user_id).await {
+                                            Ok(_) => format!(
+                                                "[Система] Сообщение {} закреплено в #{}",
+                                                msg_id, group
+                                            ),
+                                            Err(e) => format!("[Система] Ошибка: {}", e),
+                                        }
+                                    }
+                                }
+                                Ok(None) => "[Система] Сообщение не найдено".to_string(),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            },
+                            "c" => match state.lookup_channel_message(msg_id).await {
+                                Ok(Some((channel, creator, _sender))) => {
+                                    if creator != my_user_id.to_string() {
+                                        "[Система] Закреплять сообщения может только владелец канала"
+                                        .to_string()
+                                    } else {
+                                        match state.pin_channel_message(msg_id).await {
+                                            Ok(_) => format!(
+                                                "[Система] Сообщение {} закреплено в &{}",
+                                                msg_id, channel
+                                            ),
+                                            Err(e) => format!("[Система] Ошибка: {}", e),
+                                        }
+                                    }
+                                }
+                                Ok(None) => "[Система] Сообщение не найдено".to_string(),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            },
+                            _ => "[Система] Использование: /pin <p|g|c> <id>".to_string(),
+                        },
+                        Err(_) => "[Система] id должен быть числом".to_string(),
+                    }
+                }
+            }
+            "/unpin" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /unpin <p|g|c> <id>".to_string()
+                } else {
+                    match args[1].parse::<i64>() {
+                        Ok(msg_id) => {
+                            let res = match args[0] {
+                                "p" => state.unpin_personal_message(msg_id).await,
+                                "g" => state.unpin_group_message(msg_id).await,
+                                "c" => state.unpin_channel_message(msg_id).await,
+                                _ => Err("Использование: /unpin <p|g|c> <id>".to_string()),
+                            };
+                            match res {
+                                Ok(_) => format!("[Система] Сообщение {} откреплено", msg_id),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            }
+                        }
+                        Err(_) => "[Система] id должен быть числом".to_string(),
+                    }
+                }
+            }
+            "/search" => {
+                if args.is_empty() {
+                    "[Система] Использование: /search <запрос>".to_string()
+                } else {
+                    let query = args.join(" ");
+                    let result: Result<Vec<String>, String> = async {
                     let client = state.db.get().await.map_err(|e| e.to_string())?;
                     let pattern = format!("%{}%", query);
                     let mut out: Vec<String> = Vec::new();
@@ -282,41 +282,85 @@ impl Ctx {
                     Ok(out)
                 }.await;
 
-                match result {
-                    Ok(items) => {
-                        if items.is_empty() {
-                            format!("[Система] По запросу «{}» ничего не найдено", query)
-                        } else {
-                            format!(
-                                "[Система] Найдено {}: {}",
-                                items.len(),
-                                items.join(" ;; ")
-                            )
+                    match result {
+                        Ok(items) => {
+                            if items.is_empty() {
+                                format!("[Система] По запросу «{}» ничего не найдено", query)
+                            } else {
+                                format!("[Система] Найдено {}: {}", items.len(), items.join(" ;; "))
+                            }
                         }
+                        Err(e) => format!("[Система] Ошибка: {}", e),
                     }
-                    Err(e) => format!("[Система] Ошибка: {}", e),
                 }
             }
-        }
-        "/pinned" => {
-            if args.len() < 2 {
-                "[Система] Использование: /pinned <p|g|c> <чат>".to_string()
-            } else {
-                let chat = args[1].trim_start_matches('#').trim_start_matches('&');
-                match args[0] {
-                    "p" => {
-                        let client = match state.db.get().await {
-                            Ok(c) => c,
-                            Err(e) => return format!("[Система] Ошибка: {}", e),
-                        };
-                        let row = client
-                            .query_opt("SELECT id FROM users WHERE LOWER(username) = LOWER($1)", &[&chat])
-                            .await;
-                        match row {
-                            Ok(Some(r)) => {
-                                let peer_id: String = r.get(0);
-                                match state.get_pinned_personal(my_user_id, &peer_id).await {
-                                    Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+            "/pinned" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /pinned <p|g|c> <чат>".to_string()
+                } else {
+                    let chat = args[1].trim_start_matches('#').trim_start_matches('&');
+                    match args[0] {
+                        "p" => {
+                            let client = match state.db.get().await {
+                                Ok(c) => c,
+                                Err(e) => return format!("[Система] Ошибка: {}", e),
+                            };
+                            let row = client
+                                .query_opt(
+                                    "SELECT id FROM users WHERE LOWER(username) = LOWER($1)",
+                                    &[&chat],
+                                )
+                                .await;
+                            match row {
+                                Ok(Some(r)) => {
+                                    let peer_id: String = r.get(0);
+                                    match state.get_pinned_personal(my_user_id, &peer_id).await {
+                                        Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+                                        Err(e) => format!("[Система] Ошибка: {}", e),
+                                    }
+                                }
+                                Ok(None) => "[Система] Пользователь не найден".to_string(),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            }
+                        }
+                        "g" => match state.get_pinned_group(chat).await {
+                            Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        "c" => match state.get_pinned_channel(chat).await {
+                            Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        },
+                        _ => "[Система] Использование: /pinned <p|g|c> <чат>".to_string(),
+                    }
+                }
+            }
+            "/group_promote" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /group_promote <#группа> <@пользователь>".to_string()
+                } else {
+                    let group = args[0].trim_start_matches('#').to_string();
+                    let target_name = args[1].trim_start_matches('@').to_string();
+                    let my_role = state
+                        .group_role_of(&group, my_user_id)
+                        .await
+                        .unwrap_or_default();
+                    let allowed = my_role == "owner"
+                        || (my_role == "admin"
+                            && state
+                                .group_has_permission(&group, my_user_id, "promote")
+                                .await
+                                .unwrap_or(false));
+                    if !allowed {
+                        "[Система] Нет прав назначать админов".to_string()
+                    } else {
+                        match state.find_user_id_by_username(&target_name).await {
+                            Ok(Some(uid)) => {
+                                match state.set_group_role(&group, &uid, "admin").await {
+                                    Ok(_) => format!(
+                                        "[Система] @{} назначен админом #{}",
+                                        target_name, group
+                                    ),
                                     Err(e) => format!("[Система] Ошибка: {}", e),
                                 }
                             }
@@ -324,233 +368,289 @@ impl Ctx {
                             Err(e) => format!("[Система] Ошибка: {}", e),
                         }
                     }
-                    "g" => match state.get_pinned_group(chat).await {
-                        Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
-                        Err(e) => format!("[Система] Ошибка: {}", e),
-                    },
-                    "c" => match state.get_pinned_channel(chat).await {
-                        Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
-                        Err(e) => format!("[Система] Ошибка: {}", e),
-                    },
-                    _ => "[Система] Использование: /pinned <p|g|c> <чат>".to_string(),
                 }
             }
-        }
-        "/group_promote" => {
-            if args.len() < 2 {
-                "[Система] Использование: /group_promote <#группа> <@пользователь>".to_string()
-            } else {
-                let group = args[0].trim_start_matches('#').to_string();
-                let target_name = args[1].trim_start_matches('@').to_string();
-                let my_role = state.group_role_of(&group, my_user_id).await.unwrap_or_default();
-                let allowed = my_role == "owner"
-                    || (my_role == "admin"
-                        && state
-                            .group_has_permission(&group, my_user_id, "promote")
-                            .await
-                            .unwrap_or(false));
-                if !allowed {
-                    "[Система] Нет прав назначать админов".to_string()
+            "/group_demote" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /group_demote <#группа> <@пользователь>".to_string()
                 } else {
-                    match state.find_user_id_by_username(&target_name).await {
-                        Ok(Some(uid)) => match state.set_group_role(&group, &uid, "admin").await {
-                            Ok(_) => format!("[Система] @{} назначен админом #{}", target_name, group),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
-                        Ok(None) => "[Система] Пользователь не найден".to_string(),
-                        Err(e) => format!("[Система] Ошибка: {}", e),
-                    }
-                }
-            }
-        }
-        "/group_demote" => {
-            if args.len() < 2 {
-                "[Система] Использование: /group_demote <#группа> <@пользователь>".to_string()
-            } else {
-                let group = args[0].trim_start_matches('#').to_string();
-                let target_name = args[1].trim_start_matches('@').to_string();
-                let my_role = state.group_role_of(&group, my_user_id).await.unwrap_or_default();
-                let allowed = my_role == "owner"
-                    || (my_role == "admin"
-                        && state
-                            .group_has_permission(&group, my_user_id, "promote")
-                            .await
-                            .unwrap_or(false));
-                if !allowed {
-                    "[Система] Нет прав снимать админов".to_string()
-                } else {
-                    match state.find_user_id_by_username(&target_name).await {
-                        Ok(Some(uid)) => match state.set_group_role(&group, &uid, "member").await {
-                            Ok(_) => format!("[Система] @{} больше не админ #{}", target_name, group),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
-                        Ok(None) => "[Система] Пользователь не найден".to_string(),
-                        Err(e) => format!("[Система] Ошибка: {}", e),
-                    }
-                }
-            }
-        }
-        "/group_permission" => {
-            if args.len() < 4 {
-                "[Система] Использование: /group_permission <#группа> <@user|user> <право> <on|off>"
-                    .to_string()
-            } else {
-                let group = args[0].trim_start_matches('#').to_string();
-                let subject = args[1].to_string();
-                let permission = args[2].to_string();
-                let enabled = matches!(args[3].to_lowercase().as_str(), "on" | "1" | "true" | "on");
-                let my_role = state.group_role_of(&group, my_user_id).await.unwrap_or_default();
-                let allowed = my_role == "owner"
-                    || (my_role == "admin"
-                        && state
-                            .group_has_permission(&group, my_user_id, "promote")
-                            .await
-                            .unwrap_or(false));
-                if !allowed {
-                    "[Система] Нет прав изменять права группы".to_string()
-                } else {
-                    let permission_type = if subject.eq_ignore_ascii_case("user") {
-                        Ok("user".to_string())
+                    let group = args[0].trim_start_matches('#').to_string();
+                    let target_name = args[1].trim_start_matches('@').to_string();
+                    let my_role = state
+                        .group_role_of(&group, my_user_id)
+                        .await
+                        .unwrap_or_default();
+                    let allowed = my_role == "owner"
+                        || (my_role == "admin"
+                            && state
+                                .group_has_permission(&group, my_user_id, "promote")
+                                .await
+                                .unwrap_or(false));
+                    if !allowed {
+                        "[Система] Нет прав снимать админов".to_string()
                     } else {
-                        match state
-                            .find_user_id_by_username(subject.trim_start_matches('@'))
-                            .await
-                        {
-                            Ok(Some(uid)) => Ok(uid),
-                            Ok(None) => Err("Пользователь не найден".to_string()),
-                            Err(e) => Err(e),
-                        }
-                    };
-                    match permission_type {
-                        Ok(pt) => match state
-                            .set_group_permission(&group, &pt, &permission, enabled)
-                            .await
-                        {
-                            Ok(_) => format!(
-                                "[Система] Право {} для {} в #{}: {}",
-                                permission,
-                                subject,
-                                group,
-                                if enabled { "включено" } else { "выключено" }
-                            ),
+                        match state.find_user_id_by_username(&target_name).await {
+                            Ok(Some(uid)) => {
+                                match state.set_group_role(&group, &uid, "member").await {
+                                    Ok(_) => format!(
+                                        "[Система] @{} больше не админ #{}",
+                                        target_name, group
+                                    ),
+                                    Err(e) => format!("[Система] Ошибка: {}", e),
+                                }
+                            }
+                            Ok(None) => "[Система] Пользователь не найден".to_string(),
                             Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
+                        }
+                    }
+                }
+            }
+            "/group_permission" => {
+                if args.len() < 4 {
+                    "[Система] Использование: /group_permission <#группа> <@user|user> <право> <on|off>"
+                    .to_string()
+                } else {
+                    let group = args[0].trim_start_matches('#').to_string();
+                    let subject = args[1].to_string();
+                    let permission = args[2].to_string();
+                    let enabled =
+                        matches!(args[3].to_lowercase().as_str(), "on" | "1" | "true" | "on");
+                    let my_role = state
+                        .group_role_of(&group, my_user_id)
+                        .await
+                        .unwrap_or_default();
+                    let allowed = my_role == "owner"
+                        || (my_role == "admin"
+                            && state
+                                .group_has_permission(&group, my_user_id, "promote")
+                                .await
+                                .unwrap_or(false));
+                    if !allowed {
+                        "[Система] Нет прав изменять права группы".to_string()
+                    } else {
+                        let permission_type = if subject.eq_ignore_ascii_case("user") {
+                            Ok("user".to_string())
+                        } else {
+                            match state
+                                .find_user_id_by_username(subject.trim_start_matches('@'))
+                                .await
+                            {
+                                Ok(Some(uid)) => Ok(uid),
+                                Ok(None) => Err("Пользователь не найден".to_string()),
+                                Err(e) => Err(e),
+                            }
+                        };
+                        match permission_type {
+                            Ok(pt) => match state
+                                .set_group_permission(&group, &pt, &permission, enabled)
+                                .await
+                            {
+                                Ok(_) => format!(
+                                    "[Система] Право {} для {} в #{}: {}",
+                                    permission,
+                                    subject,
+                                    group,
+                                    if enabled {
+                                        "включено"
+                                    } else {
+                                        "выключено"
+                                    }
+                                ),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            },
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                }
+            }
+            "/group_perms" => {
+                if args.is_empty() {
+                    "[Система] Использование: /group_perms <#группа>".to_string()
+                } else {
+                    let group = args[0].trim_start_matches('#').to_string();
+                    match state.get_group_permissions(&group).await {
+                        Ok(list) => {
+                            if list.is_empty() {
+                                format!("[Система] В #{} прав не задано", group)
+                            } else {
+                                let parts: Vec<String> = list
+                                    .iter()
+                                    .map(|(t, p)| format!("{}: [{}]", t, p.join(", ")))
+                                    .collect();
+                                format!("[Система] Права #{}: {}", group, parts.join(" ; "))
+                            }
+                        }
                         Err(e) => format!("[Система] Ошибка: {}", e),
                     }
                 }
             }
-        }
-        "/group_perms" => {
-            if args.is_empty() {
-                "[Система] Использование: /group_perms <#группа>".to_string()
-            } else {
-                let group = args[0].trim_start_matches('#').to_string();
-                match state.get_group_permissions(&group).await {
-                    Ok(list) => {
-                        if list.is_empty() {
-                            format!("[Система] В #{} прав не задано", group)
-                        } else {
-                            let parts: Vec<String> = list
-                                .iter()
-                                .map(|(t, p)| format!("{}: [{}]", t, p.join(", ")))
-                                .collect();
-                            format!("[Система] Права #{}: {}", group, parts.join(" ; "))
+            "/group_roles" => {
+                if args.is_empty() {
+                    "[Система] Использование: /group_roles <#группа>".to_string()
+                } else {
+                    let group = args[0].trim_start_matches('#').to_string();
+                    match state.get_group_roles(&group).await {
+                        Ok(list) => {
+                            if list.is_empty() {
+                                format!("[Система] В #{} нет участников", group)
+                            } else {
+                                let parts: Vec<String> = list
+                                    .iter()
+                                    .map(|(u, r)| format!("@{} ({})", u, r))
+                                    .collect();
+                                format!("[Система] Роли #{}: {}", group, parts.join(", "))
+                            }
                         }
+                        Err(e) => format!("[Система] Ошибка: {}", e),
                     }
-                    Err(e) => format!("[Система] Ошибка: {}", e),
                 }
             }
-        }
-        "/group_roles" => {
-            if args.is_empty() {
-                "[Система] Использование: /group_roles <#группа>".to_string()
-            } else {
-                let group = args[0].trim_start_matches('#').to_string();
-                match state.get_group_roles(&group).await {
-                    Ok(list) => {
-                        if list.is_empty() {
-                            format!("[Система] В #{} нет участников", group)
+            "/group_profile" => {
+                if args.is_empty() {
+                    "[Система] Использование: /group_profile <#группа> [описание]".to_string()
+                } else {
+                    let group_username = args[0].trim_start_matches('#').to_string();
+                    if args.len() > 1 {
+                        let description = args[1..].join(" ");
+                        let lookup = state.lookup_group_message_for(0, my_user_id).await;
+                        let _ = lookup;
+                        let is_owner = state
+                            .group_has_permission(&group_username, my_user_id, "profile")
+                            .await
+                            .unwrap_or(false);
+                        if !is_owner {
+                            "[Система] Нет прав на изменение профиля группы".to_string()
                         } else {
-                            let parts: Vec<String> = list
-                                .iter()
-                                .map(|(u, r)| format!("@{} ({})", u, r))
-                                .collect();
-                            format!("[Система] Роли #{}: {}", group, parts.join(", "))
+                            match state
+                                .set_group_description(&group_username, &description)
+                                .await
+                            {
+                                Ok(_) => format!(
+                                    "[Система] Описание группы #{} обновлено",
+                                    group_username
+                                ),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            }
+                        }
+                    } else {
+                        match state.get_group_profile(&group_username).await {
+                            Ok(Some((username, name, description, creator_id))) => {
+                                let creator = state.resolve_username(&creator_id).await;
+                                format!(
+                                    "[Система] #{} | {} | {} | создатель: {}",
+                                    username,
+                                    name,
+                                    description.unwrap_or_else(|| "без описания".to_string()),
+                                    creator
+                                )
+                            }
+                            Ok(None) => "[Система] Группа не найдена".to_string(),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
                         }
                     }
-                    Err(e) => format!("[Система] Ошибка: {}", e),
                 }
             }
-        }        "/group_profile" => {
-            if args.is_empty() {
-                "[Система] Использование: /group_profile <#группа> [описание]".to_string()
-            } else {
-                let group_username = args[0].trim_start_matches('#').to_string();
-                if args.len() > 1 {
-                    let description = args[1..].join(" ");
-                    let lookup = state.lookup_group_message_for(0, my_user_id).await;
-                    let _ = lookup;
-                    let is_owner = state
+            "/group_rename" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /group_rename <#группа> <новое название>".to_string()
+                } else {
+                    let group_username = args[0].trim_start_matches('#').to_string();
+                    let new_name = args[1..].join(" ");
+                    let allowed = state
                         .group_has_permission(&group_username, my_user_id, "profile")
                         .await
                         .unwrap_or(false);
-                    if !is_owner {
+                    if !allowed {
                         "[Система] Нет прав на изменение профиля группы".to_string()
                     } else {
-                        match state
-                            .set_group_description(&group_username, &description)
-                            .await
-                        {
-                            Ok(_) => format!("[Система] Описание группы #{} обновлено", group_username),
+                        match state.set_group_name(&group_username, &new_name).await {
+                            Ok(_) => {
+                                format!("[Система] Название группы изменено на «{}»", new_name)
+                            }
                             Err(e) => format!("[Система] Ошибка: {}", e),
                         }
                     }
+                }
+            }
+            "/group_setlink" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /group_setlink <#группа> <новая ссылка>".to_string()
                 } else {
-                    match state.get_group_profile(&group_username).await {
-                        Ok(Some((username, name, description, creator_id))) => {
-                            let creator = state.resolve_username(&creator_id).await;
-                            format!(
-                                "[Система] #{} | {} | {} | создатель: {}",
-                                username,
-                                name,
-                                description.unwrap_or_else(|| "без описания".to_string()),
-                                creator
-                            )
+                    let group_username = args[0].trim_start_matches('#').to_string();
+                    let new_link = args[1].trim().to_string();
+                    let allowed = state
+                        .group_has_permission(&group_username, my_user_id, "profile")
+                        .await
+                        .unwrap_or(false);
+                    if !allowed {
+                        "[Система] Нет прав на изменение профиля группы".to_string()
+                    } else {
+                        match state.set_group_username(&group_username, &new_link).await {
+                            Ok(u) => format!("[Система] Ссылка группы теперь: #{}", u),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
                         }
-                        Ok(None) => "[Система] Группа не найдена".to_string(),
+                    }
+                }
+            }
+            "/group_members_visible" => {
+                if args.len() < 2 {
+                    "[Система] Использование: /group_members_visible <#группа> on|off".to_string()
+                } else {
+                    let group_username = args[0].trim_start_matches('#').to_string();
+                    let visible = args[1].eq_ignore_ascii_case("on");
+                    let role = state
+                        .group_role_of(&group_username, my_user_id)
+                        .await
+                        .unwrap_or_default();
+                    if role != "owner" && role != "admin" {
+                        "[Система] Менять настройки группы может только владелец или админ"
+                            .to_string()
+                    } else {
+                        match state
+                            .set_group_members_visible(&group_username, visible)
+                            .await
+                        {
+                            Ok(_) => format!(
+                                "[Система] Список участников {}",
+                                if visible {
+                                    "виден всем"
+                                } else {
+                                    "скрыт, видят только админы"
+                                }
+                            ),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                }
+            }
+            "/groupmembers" => {
+                if args.is_empty() {
+                    "[Система] Использование: /groupmembers <название>".to_string()
+                } else {
+                    let group_name = args.join(" ");
+                    match state.get_group_members(&group_name).await {
+                        Ok(ids) => {
+                            let mut names = Vec::new();
+                            for id in ids {
+                                names.push(state.resolve_username(&id).await);
+                            }
+                            if names.is_empty() {
+                                format!("[Система] В группе {} нет участников", group_name)
+                            } else {
+                                format!(
+                                    "[Система] Участники группы {}: {}",
+                                    group_name,
+                                    names.join(", ")
+                                )
+                            }
+                        }
                         Err(e) => format!("[Система] Ошибка: {}", e),
                     }
                 }
             }
-        }
-        "/groupmembers" => {
-            if args.is_empty() {
-                "[Система] Использование: /groupmembers <название>".to_string()
-            } else {
-                let group_name = args.join(" ");
-                match state.get_group_members(&group_name).await {
-                    Ok(ids) => {
-                        let mut names = Vec::new();
-                        for id in ids {
-                            names.push(state.resolve_username(&id).await);
-                        }
-                        if names.is_empty() {
-                            format!("[Система] В группе {} нет участников", group_name)
-                        } else {
-                            format!(
-                                "[Система] Участники группы {}: {}",
-                                group_name,
-                                names.join(", ")
-                            )
-                        }
-                    }
-                    Err(e) => format!("[Система] Ошибка: {}", e),
-                }
-            }
-        }
-        "/listgroups" => {
-            let uid = my_user_id.to_string();
-            let result: Result<Vec<String>, String> = async {
+            "/listgroups" => {
+                let uid = my_user_id.to_string();
+                let result: Result<Vec<String>, String> = async {
                 let client = state.db.get().await.map_err(|e| e.to_string())?;
                 let rows = client
                     .query(
@@ -582,57 +682,57 @@ impl Ctx {
                 }
                 Ok(out)
             }.await;
-            match result {
-                Ok(groups) => {
-                    if groups.is_empty() {
-                        "[Система] Нет ни одной группы".to_string()
-                    } else {
-                        format!(
-                            "[Система] Все группы ({}): {}",
-                            groups.len(),
-                            groups.join(", ")
-                        )
+                match result {
+                    Ok(groups) => {
+                        if groups.is_empty() {
+                            "[Система] Нет ни одной группы".to_string()
+                        } else {
+                            format!(
+                                "[Система] Все группы ({}): {}",
+                                groups.len(),
+                                groups.join(", ")
+                            )
+                        }
+                    }
+                    Err(e) => format!("[Система] Ошибка: {}", e),
+                }
+            }
+            "/createchannel" => {
+                if args.is_empty() {
+                    "[Система] Использование: /createchannel <название>".to_string()
+                } else {
+                    let channel_name = args.join(" ");
+                    match state.create_channel(&channel_name, my_user_id).await {
+                        Ok(_) => format!("[Система] Канал {} создан", channel_name),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
                     }
                 }
-                Err(e) => format!("[Система] Ошибка: {}", e),
             }
-        }
-        "/createchannel" => {
-            if args.is_empty() {
-                "[Система] Использование: /createchannel <название>".to_string()
-            } else {
-                let channel_name = args.join(" ");
-                match state.create_channel(&channel_name, my_user_id).await {
-                    Ok(_) => format!("[Система] Канал {} создан", channel_name),
-                    Err(e) => format!("[Система] Ошибка: {}", e),
+            "/subscribe" => {
+                if args.is_empty() {
+                    "[Система] Использование: /subscribe <название>".to_string()
+                } else {
+                    let channel_name = args.join(" ");
+                    match state.subscribe_channel(&channel_name, my_user_id).await {
+                        Ok(_) => format!("[Система] Вы подписались на канал {}", channel_name),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
                 }
             }
-        }
-        "/subscribe" => {
-            if args.is_empty() {
-                "[Система] Использование: /subscribe <название>".to_string()
-            } else {
-                let channel_name = args.join(" ");
-                match state.subscribe_channel(&channel_name, my_user_id).await {
-                    Ok(_) => format!("[Система] Вы подписались на канал {}", channel_name),
-                    Err(e) => format!("[Система] Ошибка: {}", e),
+            "/unsubscribe" => {
+                if args.is_empty() {
+                    "[Система] Использование: /unsubscribe <название>".to_string()
+                } else {
+                    let channel_name = args.join(" ");
+                    match state.unsubscribe_channel(&channel_name, my_user_id).await {
+                        Ok(_) => format!("[Система] Вы отписались от канала {}", channel_name),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
                 }
             }
-        }
-        "/unsubscribe" => {
-            if args.is_empty() {
-                "[Система] Использование: /unsubscribe <название>".to_string()
-            } else {
-                let channel_name = args.join(" ");
-                match state.unsubscribe_channel(&channel_name, my_user_id).await {
-                    Ok(_) => format!("[Система] Вы отписались от канала {}", channel_name),
-                    Err(e) => format!("[Система] Ошибка: {}", e),
-                }
-            }
-        }
-        "/channels" => {
-            let uid = my_user_id.to_string();
-            let result: Result<Vec<String>, String> = async {
+            "/channels" => {
+                let uid = my_user_id.to_string();
+                let result: Result<Vec<String>, String> = async {
                 let client = state.db.get().await.map_err(|e| e.to_string())?;
                 let rows = client.query("SELECT c.name, c.creator_id, (SELECT 1 FROM channel_subscribers cs WHERE cs.channel_id = c.id AND cs.user_id = $1) AS subscribed FROM channels c ORDER BY c.name", &[&uid]).await.map_err(|e| e.to_string())?;
                 let mut raw = Vec::new();
@@ -649,24 +749,24 @@ impl Ctx {
                 }
                 Ok(out)
             }.await;
-            match result {
-                Ok(channels) => {
-                    if channels.is_empty() {
-                        "[Система] Нет ни одного канала".to_string()
-                    } else {
-                        format!(
-                            "[Система] Все каналы ({}): {}",
-                            channels.len(),
-                            channels.join(", ")
-                        )
+                match result {
+                    Ok(channels) => {
+                        if channels.is_empty() {
+                            "[Система] Нет ни одного канала".to_string()
+                        } else {
+                            format!(
+                                "[Система] Все каналы ({}): {}",
+                                channels.len(),
+                                channels.join(", ")
+                            )
+                        }
                     }
+                    Err(e) => format!("[Система] Ошибка: {}", e),
                 }
-                Err(e) => format!("[Система] Ошибка: {}", e),
             }
-        }
-        "/listusers" => {
-            let uid = my_user_id.to_string();
-            let result: Result<Vec<String>, String> = async {
+            "/listusers" => {
+                let uid = my_user_id.to_string();
+                let result: Result<Vec<String>, String> = async {
                 let client = state.db.get().await.map_err(|e| e.to_string())?;
 
                 if args.is_empty() {
@@ -694,263 +794,263 @@ impl Ctx {
                 }
             }.await;
 
-            match result {
-                Ok(users) => {
-                    if users.is_empty() {
-                        "[Система] Нет зарегистрированных пользователей".to_string()
-                    } else {
-                        format!("[Система] Пользователи: {}", users.join(", "))
+                match result {
+                    Ok(users) => {
+                        if users.is_empty() {
+                            "[Система] Нет зарегистрированных пользователей".to_string()
+                        } else {
+                            format!("[Система] Пользователи: {}", users.join(", "))
+                        }
                     }
-                }
-                Err(e) => format!("[Система] Ошибка: {}", e),
-            }
-        }
-        "/add_contact" => {
-            if args.is_empty() {
-                "[Система] Использование: /add_contact <username>".to_string()
-            } else {
-                match state.add_contact(my_user_id, args[0]).await {
-                    Ok(_) => format!("[Система] Пользователь {} добавлен в контакты", args[0]),
                     Err(e) => format!("[Система] Ошибка: {}", e),
                 }
             }
-        }
-        "/onlineusers" => {
-            let mut users: Vec<String> =
-                state.online_users.iter().map(|r| r.key().clone()).collect();
-            users.sort();
-            if users.is_empty() {
-                "[Система] Нет пользователей онлайн".to_string()
-            } else {
-                format!(
-                    "[Система] Пользователей онлайн ({}): {}",
-                    users.len(),
-                    users.join(", ")
-                )
-            }
-        }
-        "/checkusername" => {
-            if args.is_empty() {
-                "checkusername|error|Использование: /checkusername <username>".to_string()
-            } else {
-                let candidate = args[0].trim().trim_start_matches('@').to_string();
-                let valid = !candidate.is_empty()
-                    && candidate.len() >= 3
-                    && candidate.len() <= 32
-                    && candidate
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if !valid {
-                    "checkusername|invalid|Только латиница, цифры и _, 3-32 символа".to_string()
+            "/add_contact" => {
+                if args.is_empty() {
+                    "[Система] Использование: /add_contact <username>".to_string()
                 } else {
-                    let taken = match state.db.get().await {
-                        Ok(client) => client
-                            .query_opt(
-                                "SELECT 1 FROM users WHERE LOWER(username) = LOWER($1)",
-                                &[&candidate],
-                            )
-                            .await
-                            .map(|opt| opt.is_some())
-                            .unwrap_or(false),
-                        Err(e) => {
-                            return format!("checkusername|error|{}", e);
-                        }
-                    };
-                    if taken {
-                        format!("checkusername|taken|{}", candidate)
-                    } else {
-                        format!("checkusername|free|{}", candidate)
+                    match state.add_contact(my_user_id, args[0]).await {
+                        Ok(_) => format!("[Система] Пользователь {} добавлен в контакты", args[0]),
+                        Err(e) => format!("[Система] Ошибка: {}", e),
                     }
                 }
             }
-        }
-        "/profile" => {
-            let target_username = if args.is_empty() {
-                _my_username
-            } else {
-                args[0]
-            };
-            let target_id_opt = state.resolve_id(target_username).await;
-
-            if let Some(target_id) = target_id_opt {
-                let last_seen: i64 = match state.db.get().await {
-                    Ok(client) => match client
-                        .query_opt("SELECT last_seen FROM users WHERE id = $1", &[&target_id])
-                        .await
-                    {
-                        Ok(Some(row)) => row.get(0),
-                        _ => 0,
-                    },
-                    Err(_) => 0,
-                };
-
-                match state.get_profile(&target_id).await {
-                    Ok((uname, phone, first_name, last_name, display_name, bio)) => {
-                        let (hide_phone, privacy) = state
-                            .get_user_settings(&target_id)
-                            .await
-                            .unwrap_or((false, 0));
-                        let is_me = target_id == *my_user_id;
-
-                        let show_phone = if hide_phone && !is_me {
-                            "скрыт".to_string()
-                        } else {
-                            phone.clone()
+            "/onlineusers" => {
+                let mut users: Vec<String> =
+                    state.online_users.iter().map(|r| r.key().clone()).collect();
+                users.sort();
+                if users.is_empty() {
+                    "[Система] Нет пользователей онлайн".to_string()
+                } else {
+                    format!(
+                        "[Система] Пользователей онлайн ({}): {}",
+                        users.len(),
+                        users.join(", ")
+                    )
+                }
+            }
+            "/checkusername" => {
+                if args.is_empty() {
+                    "checkusername|error|Использование: /checkusername <username>".to_string()
+                } else {
+                    let candidate = args[0].trim().trim_start_matches('@').to_string();
+                    let valid = !candidate.is_empty()
+                        && candidate.len() >= 3
+                        && candidate.len() <= 32
+                        && candidate
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+                    if !valid {
+                        "checkusername|invalid|Только латиница, цифры и _, 3-32 символа".to_string()
+                    } else {
+                        let taken = match state.db.get().await {
+                            Ok(client) => client
+                                .query_opt(
+                                    "SELECT 1 FROM users WHERE LOWER(username) = LOWER($1)",
+                                    &[&candidate],
+                                )
+                                .await
+                                .map(|opt| opt.is_some())
+                                .unwrap_or(false),
+                            Err(e) => {
+                                return format!("checkusername|error|{}", e);
+                            }
                         };
+                        if taken {
+                            format!("checkusername|taken|{}", candidate)
+                        } else {
+                            format!("checkusername|free|{}", candidate)
+                        }
+                    }
+                }
+            }
+            "/profile" => {
+                let target_username = if args.is_empty() {
+                    _my_username
+                } else {
+                    args[0]
+                };
+                let target_id_opt = state.resolve_id(target_username).await;
 
-                        let mut can_see_last_seen = is_me || privacy == 0;
-                        if !can_see_last_seen && privacy == 1 {
-                            let is_contact = match state.db.get().await {
+                if let Some(target_id) = target_id_opt {
+                    let last_seen: i64 = match state.db.get().await {
+                        Ok(client) => match client
+                            .query_opt("SELECT last_seen FROM users WHERE id = $1", &[&target_id])
+                            .await
+                        {
+                            Ok(Some(row)) => row.get(0),
+                            _ => 0,
+                        },
+                        Err(_) => 0,
+                    };
+
+                    match state.get_profile(&target_id).await {
+                        Ok((uname, phone, first_name, last_name, display_name, bio)) => {
+                            let (hide_phone, privacy) = state
+                                .get_user_settings(&target_id)
+                                .await
+                                .unwrap_or((false, 0));
+                            let is_me = target_id == *my_user_id;
+
+                            let show_phone = if hide_phone && !is_me {
+                                "скрыт".to_string()
+                            } else {
+                                phone.clone()
+                            };
+
+                            let mut can_see_last_seen = is_me || privacy == 0;
+                            if !can_see_last_seen && privacy == 1 {
+                                let is_contact = match state.db.get().await {
                                 Ok(client) => client.query_opt("SELECT 1 FROM user_contacts WHERE owner_id = $1 AND contact_id = $2", &[&my_user_id, &target_id]).await.map(|opt| opt.is_some()).unwrap_or(false),
                                 Err(_) => false,
                             };
-                            if is_contact {
-                                can_see_last_seen = true;
+                                if is_contact {
+                                    can_see_last_seen = true;
+                                }
                             }
-                        }
 
-                        let status = if can_see_last_seen {
-                            let is_online = state.online_users.contains_key(&uname);
-                            if is_online {
-                                "онлайн".to_string()
+                            let status = if can_see_last_seen {
+                                let is_online = state.online_users.contains_key(&uname);
+                                if is_online {
+                                    "онлайн".to_string()
+                                } else {
+                                    "офлайн".to_string()
+                                }
                             } else {
-                                "офлайн".to_string()
-                            }
-                        } else {
-                            "скрыт".to_string()
-                        };
+                                "скрыт".to_string()
+                            };
 
-                        format!(
-                            "[Система] Профиль|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-                            uname,
-                            show_phone,
-                            first_name,
-                            last_name,
-                            display_name,
-                            bio,
-                            status,
-                            last_seen,
-                            hide_phone,
-                            privacy
-                        )
-                    }
-                    Err(e) => format!("[Система] Ошибка: {}", e),
-                }
-            } else {
-                format!("[Система] Пользователь {} не найден", target_username)
-            }
-        }
-        "/update_profile" => {
-            if args.is_empty() {
-                "[Система] Использование: /update_profile <имя>|<фамилия>|<display_name>|<username>|<bio>".to_string()
-            } else {
-                let joined = args.join(" ");
-                let parts: Vec<&str> = joined.split('|').collect();
-                if parts.len() != 5 {
-                    "[Система] Ошибка: передайте 5 параметров через |".to_string()
-                } else {
-                    let old_username = _my_username.to_string();
-                    let new_username = parts[3].to_string();
-
-                    match state
-                        .update_profile(
-                            my_user_id, parts[0], parts[1], parts[2], parts[3], parts[4],
-                        )
-                        .await
-                    {
-                        Ok(_) => {
-                            if old_username != new_username {
-                                crate::senders::broadcast_invalidate_cache(
-                                    state,
-                                    Some(&new_username),
-                                )
-                                .await;
-                            }
-                            "[Система] Профиль успешно обновлен".to_string()
+                            format!(
+                                "[Система] Профиль|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                                uname,
+                                show_phone,
+                                first_name,
+                                last_name,
+                                display_name,
+                                bio,
+                                status,
+                                last_seen,
+                                hide_phone,
+                                privacy
+                            )
                         }
                         Err(e) => format!("[Система] Ошибка: {}", e),
                     }
-                }
-            }
-        }
-        "/update_settings" => {
-            if args.is_empty() {
-                "[Система] Использование: /update_settings <hide_phone 0/1>|<last_seen_privacy 0/1/2>".to_string()
-            } else {
-                let parts: Vec<&str> = args[0].split('|').collect();
-                if parts.len() != 2 {
-                    "[Система] Ошибка: передайте два параметра через |".to_string()
                 } else {
-                    let hide_phone = parts[0] == "1";
-                    let privacy = parts[1].parse::<i16>().unwrap_or(0);
-                    match state
-                        .update_user_settings(my_user_id, hide_phone, privacy)
-                        .await
-                    {
-                        Ok(_) => "[Система] Настройки приватности обновлены".to_string(),
-                        Err(e) => format!("[Система] Ошибка: {}", e),
-                    }
+                    format!("[Система] Пользователь {} не найден", target_username)
                 }
             }
-        }
-        "/change_password" => {
-            if args.is_empty() {
-                "[Система] Использование: /change_password <старый>|<новый>".to_string()
-            } else {
-                let parts: Vec<&str> = args[0].split('|').collect();
-                if parts.len() != 2 {
-                    "[Система] Ошибка: передайте старый и новый пароль через |".to_string()
+            "/update_profile" => {
+                if args.is_empty() {
+                    "[Система] Использование: /update_profile <имя>|<фамилия>|<display_name>|<username>|<bio>".to_string()
                 } else {
-                    match state.verify_password_for_user(my_user_id, parts[0]).await {
-                        Ok(true) => match state.update_password(my_user_id, parts[1]).await {
-                            Ok(_) => "[Система] Пароль успешно изменен".to_string(),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
-                        },
-                        _ => "[Система] Неверный старый пароль".to_string(),
-                    }
-                }
-            }
-        }
-        "/sessions" => match state.get_user_sessions(my_user_id).await {
-            Ok(sessions) => {
-                let current_token = session.token.get().map(|s| s.as_str()).unwrap_or("");
-                let mut out = Vec::new();
-                for (tok, dev, last_seen) in sessions {
-                    let is_current = if tok == current_token { "1" } else { "0" };
-                    out.push(format!("{}|{}|{}|{}", tok, dev, last_seen, is_current));
-                }
-                format!("[Система] Сессии: {}", out.join(", "))
-            }
-            Err(e) => format!("[Система] Ошибка: {}", e),
-        },
-        "/report" => {
-            if args.len() < 3 {
-                "[Система] Использование: /report <kind> <msg_id> <причина>".to_string()
-            } else {
-                let kind: u8 = args[0].parse().unwrap_or(1);
-                let msg_id: i64 = args[1].parse().unwrap_or(0);
-                let reason = args[2..].join(" ");
-                let target_type = match kind {
-                    MSG_KIND_PERSONAL => "message",
-                    MSG_KIND_GROUP => "message",
-                    MSG_KIND_CHANNEL => "message",
-                    _ => "message",
-                };
-                let client = state.db.get().await;
-                match client {
-                    Ok(c) => {
-                        let res = c.execute("INSERT INTO reports (reporter_id, target_id, target_type, reason) VALUES ($1, $2, $3, $4)", &[&my_user_id, &msg_id.to_string(), &target_type, &reason]).await;
-                        match res {
-                            Ok(_) => "[Система] Жалоба отправлена модераторам.".to_string(),
+                    let joined = args.join(" ");
+                    let parts: Vec<&str> = joined.split('|').collect();
+                    if parts.len() != 5 {
+                        "[Система] Ошибка: передайте 5 параметров через |".to_string()
+                    } else {
+                        let old_username = _my_username.to_string();
+                        let new_username = parts[3].to_string();
+
+                        match state
+                            .update_profile(
+                                my_user_id, parts[0], parts[1], parts[2], parts[3], parts[4],
+                            )
+                            .await
+                        {
+                            Ok(_) => {
+                                if old_username != new_username {
+                                    crate::senders::broadcast_invalidate_cache(
+                                        state,
+                                        Some(&new_username),
+                                    )
+                                    .await;
+                                }
+                                "[Система] Профиль успешно обновлен".to_string()
+                            }
                             Err(e) => format!("[Система] Ошибка: {}", e),
                         }
                     }
-                    Err(e) => format!("[Система] Ошибка БД: {}", e),
                 }
             }
+            "/update_settings" => {
+                if args.is_empty() {
+                    "[Система] Использование: /update_settings <hide_phone 0/1>|<last_seen_privacy 0/1/2>".to_string()
+                } else {
+                    let parts: Vec<&str> = args[0].split('|').collect();
+                    if parts.len() != 2 {
+                        "[Система] Ошибка: передайте два параметра через |".to_string()
+                    } else {
+                        let hide_phone = parts[0] == "1";
+                        let privacy = parts[1].parse::<i16>().unwrap_or(0);
+                        match state
+                            .update_user_settings(my_user_id, hide_phone, privacy)
+                            .await
+                        {
+                            Ok(_) => "[Система] Настройки приватности обновлены".to_string(),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                }
+            }
+            "/change_password" => {
+                if args.is_empty() {
+                    "[Система] Использование: /change_password <старый>|<новый>".to_string()
+                } else {
+                    let parts: Vec<&str> = args[0].split('|').collect();
+                    if parts.len() != 2 {
+                        "[Система] Ошибка: передайте старый и новый пароль через |".to_string()
+                    } else {
+                        match state.verify_password_for_user(my_user_id, parts[0]).await {
+                            Ok(true) => match state.update_password(my_user_id, parts[1]).await {
+                                Ok(_) => "[Система] Пароль успешно изменен".to_string(),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            },
+                            _ => "[Система] Неверный старый пароль".to_string(),
+                        }
+                    }
+                }
+            }
+            "/sessions" => match state.get_user_sessions(my_user_id).await {
+                Ok(sessions) => {
+                    let current_token = session.token.get().map(|s| s.as_str()).unwrap_or("");
+                    let mut out = Vec::new();
+                    for (tok, dev, last_seen) in sessions {
+                        let is_current = if tok == current_token { "1" } else { "0" };
+                        out.push(format!("{}|{}|{}|{}", tok, dev, last_seen, is_current));
+                    }
+                    format!("[Система] Сессии: {}", out.join(", "))
+                }
+                Err(e) => format!("[Система] Ошибка: {}", e),
+            },
+            "/report" => {
+                if args.len() < 3 {
+                    "[Система] Использование: /report <kind> <msg_id> <причина>".to_string()
+                } else {
+                    let kind: u8 = args[0].parse().unwrap_or(1);
+                    let msg_id: i64 = args[1].parse().unwrap_or(0);
+                    let reason = args[2..].join(" ");
+                    let target_type = match kind {
+                        MSG_KIND_PERSONAL => "message",
+                        MSG_KIND_GROUP => "message",
+                        MSG_KIND_CHANNEL => "message",
+                        _ => "message",
+                    };
+                    let client = state.db.get().await;
+                    match client {
+                        Ok(c) => {
+                            let res = c.execute("INSERT INTO reports (reporter_id, target_id, target_type, reason) VALUES ($1, $2, $3, $4)", &[&my_user_id, &msg_id.to_string(), &target_type, &reason]).await;
+                            match res {
+                                Ok(_) => "[Система] Жалоба отправлена модераторам.".to_string(),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            }
+                        }
+                        Err(e) => format!("[Система] Ошибка БД: {}", e),
+                    }
+                }
+            }
+            _ => format!("[Система] Неизвестная команда: {}", cmd),
         }
-        _ => format!("[Система] Неизвестная команда: {}", cmd),
-    }
     }
 }
 
@@ -1356,7 +1456,10 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
         }
         "register_check" => {
             let phone = parts.get(1).map(|s| s.trim()).unwrap_or("");
-            let username = parts.get(2).map(|s| s.trim().trim_start_matches('@')).unwrap_or("");
+            let username = parts
+                .get(2)
+                .map(|s| s.trim().trim_start_matches('@'))
+                .unwrap_or("");
 
             let phone_dup = if phone.is_empty() {
                 false
@@ -1404,8 +1507,8 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
                             .map(|opt| opt.is_some())
                             .unwrap_or(false),
                         Err(e) => {
-                            let _ = send_system_message(&tx, &format!("[Система] Error: {}", e))
-                                .await;
+                            let _ =
+                                send_system_message(&tx, &format!("[Система] Error: {}", e)).await;
                             return;
                         }
                     };
@@ -1447,7 +1550,15 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
         crate::senders::push_login_history(&tx, &keys, &my_user_id, &state).await;
     }
 
-    let ctx = Ctx::new(state.clone(), session.clone(), tx.clone(), keys.clone(), my_user_id.clone(), my_username.clone(), is_background);
+    let ctx = Ctx::new(
+        state.clone(),
+        session.clone(),
+        tx.clone(),
+        keys.clone(),
+        my_user_id.clone(),
+        my_username.clone(),
+        is_background,
+    );
 
     // ---- Основной цикл ----
     info!("Начало основного цикла для {}", my_username);
@@ -1501,16 +1612,36 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
             let msg_type = data[0];
 
             match msg_type {
-                MSG_TYPE_USER => { ctx.handle_user(&data).await; }
-                MSG_TYPE_EDIT => { ctx.handle_edit(&data).await; }
-                MSG_TYPE_READ => { ctx.handle_read(&data).await; }
-                MSG_TYPE_DELETE => { ctx.handle_delete(&data).await; }
-                MSG_TYPE_LOGOUT => { ctx.handle_logout(&data).await; }
-                MSG_TYPE_COMMAND => { ctx.handle_command(&data).await; }
-                MSG_TYPE_TYPING => { ctx.handle_typing(&data).await; }
-                MSG_TYPE_SECURE_COMMAND => { ctx.handle_secure_command(&data).await; }
-                MSG_TYPE_REACTION => { ctx.handle_reaction(&data).await; }
-                _ => { warn!("Неизвестный тип сообщения: {}", msg_type); }
+                MSG_TYPE_USER => {
+                    ctx.handle_user(&data).await;
+                }
+                MSG_TYPE_EDIT => {
+                    ctx.handle_edit(&data).await;
+                }
+                MSG_TYPE_READ => {
+                    ctx.handle_read(&data).await;
+                }
+                MSG_TYPE_DELETE => {
+                    ctx.handle_delete(&data).await;
+                }
+                MSG_TYPE_LOGOUT => {
+                    ctx.handle_logout(&data).await;
+                }
+                MSG_TYPE_COMMAND => {
+                    ctx.handle_command(&data).await;
+                }
+                MSG_TYPE_TYPING => {
+                    ctx.handle_typing(&data).await;
+                }
+                MSG_TYPE_SECURE_COMMAND => {
+                    ctx.handle_secure_command(&data).await;
+                }
+                MSG_TYPE_REACTION => {
+                    ctx.handle_reaction(&data).await;
+                }
+                _ => {
+                    warn!("Неизвестный тип сообщения: {}", msg_type);
+                }
             }
         } else if let Message::Pong(_) = msg {
         } else if let Message::Ping(_) = msg {

@@ -24,9 +24,7 @@ impl AppState {
         creator_id: &str,
     ) -> Result<(), String> {
         if !Self::is_valid_group_username(username) {
-            return Err(
-                "username группы: 3-32 символа, только латиница, цифры и _".to_string(),
-            );
+            return Err("username группы: 3-32 символа, только латиница, цифры и _".to_string());
         }
 
         let group_id = Uuid::new_v4().to_string();
@@ -180,6 +178,34 @@ impl AppState {
         permission: &str,
     ) -> Result<bool, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
+
+        let role_row = client
+            .query_opt(
+                "SELECT gm.role FROM group_members gm \
+                 JOIN groups g ON gm.group_id = g.id \
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) \
+                   AND gm.user_id = $2",
+                &[&group_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let role = role_row.map(|r| r.get::<_, String>(0));
+
+        // Создатель получает все права независимо от group_members.role.
+        let creator = client
+            .query_opt(
+                "SELECT 1 FROM groups g \
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) \
+                   AND g.creator_id = $2",
+                &[&group_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if creator.is_some() || role.as_deref() == Some("owner") {
+            return Ok(true);
+        }
+
         let row_opt = client
             .query_opt(
                 "SELECT permissions FROM group_permissions gp \
@@ -190,30 +216,47 @@ impl AppState {
             .await
             .map_err(|e| e.to_string())?;
 
-        let perms: Option<Vec<String>> = row_opt
-            .map(|r| r.get::<_, Vec<String>>(0))
-            .or_else(|| None);
+        let perms: Option<Vec<String>> =
+            row_opt.map(|r| r.get::<_, Vec<String>>(0)).or_else(|| None);
         if let Some(list) = perms {
             return Ok(list.iter().any(|p| p == permission));
         }
+
+        // Персональной записи нет — работает базовый набор роли.
+        // У админа он свой ('admin'), а не набор обычного участника:
+        // иначе снятие права у роли user отнимало бы его у админов.
+        let role_key = if role.as_deref() == Some("admin") {
+            "admin"
+        } else {
+            "user"
+        };
 
         let row_role = client
             .query_opt(
                 "SELECT permissions FROM group_permissions gp \
                  JOIN groups g ON gp.group_id = g.id \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gp.type = 'user'",
-                &[&group_name],
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gp.type = $2",
+                &[&group_name, &role_key],
             )
             .await
             .map_err(|e| e.to_string())?;
 
-        Ok(row_role
-            .map(|r| {
-                r.get::<_, Vec<String>>(0)
-                    .iter()
-                    .any(|p| p == permission)
-            })
-            .unwrap_or(false))
+        let mut granted = row_role
+            .map(|r| r.get::<_, Vec<String>>(0))
+            .unwrap_or_else(|| {
+                if role_key == "user" {
+                    Self::default_user_permissions()
+                } else {
+                    Vec::new()
+                }
+            });
+
+        // Писать в группу может любой участник, в том числе админ.
+        if permission == "write_message" && !granted.iter().any(|p| p == "write_message") {
+            return Ok(role.as_deref() == Some("admin"));
+        }
+
+        Ok(granted.iter().any(|p| p == permission))
     }
 
     /// Права по умолчанию для роли `user`.
@@ -235,18 +278,23 @@ impl AppState {
         permission: &str,
         enabled: bool,
     ) -> Result<(), String> {
-        if permission_type == "user" && enabled && (permission == "delete" || permission == "promote")
-        {
-            return Err(format!(
-                "Право {} нельзя выдать роли user, только конкретному человеку",
-                permission
-            ));
-        }
         if permission_type == "user" {
-            return Err(format!(
-                "Базовые права роли user неизменны, право {} выдаётся конкретному человеку",
-                permission
-            ));
+            // Роли `user` можно выдавать права через раздел «Разрешения»,
+            // кроме админских: удалять сообщения и назначать админов
+            // может только администрация.
+            if enabled && (permission == "delete" || permission == "promote") {
+                return Err(format!(
+                    "Право {} выдаётся только администрации",
+                    permission
+                ));
+            }
+            // Базовое право писать у участника неотчуждаемо: забрать его
+            // можно лишь персональной записью конкретного человека.
+            if !enabled && permission == "write_message" {
+                return Err("Право писать в группу есть у участника всегда; \
+                     забрать его можно только у конкретного человека"
+                    .to_string());
+            }
         }
 
         let client = self.db.get().await.map_err(|e| e.to_string())?;
@@ -297,6 +345,19 @@ impl AppState {
     /// Роль пользователя в группе: owner | admin | member | "" (не состоит).
     pub async fn group_role_of(&self, group_name: &str, user_id: &str) -> Result<String, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
+        // Создатель — владелец по определению, даже если в group_members
+        // у него осталась старая роль (данные миграции бывают неполными).
+        let creator_row = client
+            .query_opt(
+                "SELECT 1 FROM groups g WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND g.creator_id = $2",
+                &[&group_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if creator_row.is_some() {
+            return Ok("owner".to_string());
+        }
+
         let row_opt = client
             .query_opt(
                 "SELECT gm.role FROM group_members gm JOIN groups g ON gm.group_id = g.id \
@@ -364,11 +425,42 @@ impl AppState {
             .collect())
     }
 
+    /// Создатель ли пользователь группы. Владелец определяется по
+    /// `groups.creator_id`, а не по `group_members.role`: старые записи
+    /// остались с ролью `member`, но прав это отнимать не должно.
+    pub async fn is_group_creator(&self, group_name: &str, username: &str) -> Result<bool, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row = client
+            .query_opt(
+                "SELECT 1 FROM groups g \
+                 JOIN users u ON u.id = g.creator_id \
+                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) \
+                   AND LOWER(u.username) = LOWER($2)",
+                &[&group_name, &username],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(row.is_some())
+    }
+
     /// Список участников с ролями: (username, role).
-    pub async fn get_group_roles(
+    pub async fn get_group_roles(&self, group_name: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self
+            .get_group_roles_with_id(group_name)
+            .await?
+            .into_iter()
+            .map(|(username, _, role)| (username, role))
+            .collect())
+    }
+
+    /// Список участников с ролями и идентификаторами:
+    /// (username, user_id, role). Персональные права в
+    /// `group_permissions.type` хранятся по user_id, поэтому для
+    /// пакета состояния нужен именно он.
+    pub async fn get_group_roles_with_id(
         &self,
         group_name: &str,
-    ) -> Result<Vec<(String, String)>, String> {
+    ) -> Result<Vec<(String, String, String)>, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let rows = client
             .query(
@@ -383,7 +475,8 @@ impl AppState {
         for r in rows {
             let uid: String = r.get(0);
             let role: String = r.get(1);
-            out.push((self.resolve_username(&uid).await, role));
+            let username = self.resolve_username(&uid).await;
+            out.push((username, uid, role));
         }
         Ok(out)
     }
@@ -496,6 +589,28 @@ impl AppState {
         Ok(rows.into_iter().map(|r| r.get(0)).collect())
     }
 
+    /// Название группы для подписи в интерфейсе.
+    pub async fn group_display_name(&self, group_name: &str) -> String {
+        let Ok(client) = self.db.get().await else {
+            return group_name.to_string();
+        };
+        let row = client
+            .query_opt(
+                "SELECT name FROM groups \
+                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                &[&group_name],
+            )
+            .await;
+        match row {
+            Ok(Some(r)) => {
+                let name: Option<String> = r.get(0);
+                name.filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| group_name.to_string())
+            }
+            _ => group_name.to_string(),
+        }
+    }
+
     /// Возвращает (username, название, описание, создатель) либо None.
     pub async fn get_group_profile(
         &self,
@@ -529,13 +644,111 @@ impl AppState {
         Ok(())
     }
 
+    /// Меняет отображаемое название группы. Ссылка не трогается.
+    pub async fn set_group_name(&self, group_username: &str, new_name: &str) -> Result<(), String> {
+        let new_name = new_name.trim();
+        if new_name.chars().count() < 2 || new_name.chars().count() > 64 {
+            return Err("Название группы: от 2 до 64 символов".to_string());
+        }
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let taken = client
+            .query_opt(
+                "SELECT 1 FROM groups WHERE LOWER(name) = LOWER($1) AND LOWER(username) <> LOWER($2)",
+                &[&new_name, &group_username],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if taken.is_some() {
+            return Err("Группа с таким названием уже есть".to_string());
+        }
+        let n = client
+            .execute(
+                "UPDATE groups SET name = $2 WHERE LOWER(username) = LOWER($1)",
+                &[&group_username, &new_name],
+            )
+            .await
+            .map_err(|e| format!("Ошибка сохранения названия: {}", e))?;
+        if n == 0 {
+            return Err("Группа не найдена".to_string());
+        }
+        Ok(())
+    }
+
+    /// Меняет короткую ссылку группы. Возвращает новую ссылку.
+    pub async fn set_group_username(
+        &self,
+        old_username: &str,
+        new_username: &str,
+    ) -> Result<String, String> {
+        let new_username = new_username.trim().trim_start_matches('#').to_lowercase();
+        if !Self::is_valid_group_username(&new_username) {
+            return Err("Ссылка группы: 3-32 символа, только латиница, цифры и _".to_string());
+        }
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        if old_username.eq_ignore_ascii_case(&new_username) {
+            return Ok(new_username);
+        }
+        let taken = client
+            .query_opt(
+                "SELECT 1 FROM groups WHERE LOWER(username) = LOWER($1)",
+                &[&new_username],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if taken.is_some() {
+            return Err("Такая ссылка уже занята".to_string());
+        }
+        let n = client
+            .execute(
+                "UPDATE groups SET username = $2 WHERE LOWER(username) = LOWER($1)",
+                &[&old_username, &new_username],
+            )
+            .await
+            .map_err(|e| format!("Ошибка сохранения ссылки: {}", e))?;
+        if n == 0 {
+            return Err("Группа не найдена".to_string());
+        }
+        Ok(new_username)
+    }
+
+    /// Виден ли список участников всем. По умолчанию — да.
+    pub async fn group_members_visible(&self, group_username: &str) -> bool {
+        let Ok(client) = self.db.get().await else {
+            return true;
+        };
+        client
+            .query_opt(
+                "SELECT members_visible FROM groups WHERE LOWER(username) = LOWER($1)",
+                &[&group_username],
+            )
+            .await
+            .ok()
+            .flatten()
+            .map(|r| r.get::<_, bool>(0))
+            .unwrap_or(true)
+    }
+
+    /// Включает или выключает видимость списка участников для всех.
+    pub async fn set_group_members_visible(
+        &self,
+        group_username: &str,
+        visible: bool,
+    ) -> Result<(), String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute(
+                "UPDATE groups SET members_visible = $2 WHERE LOWER(username) = LOWER($1)",
+                &[&group_username, &visible],
+            )
+            .await
+            .map_err(|e| format!("Ошибка сохранения настройки: {}", e))?;
+        Ok(())
+    }
+
     pub async fn group_message_exists(&self, msg_id: i64) -> Result<bool, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt(
-                "SELECT 1 FROM group_messages WHERE id = $1",
-                &[&msg_id],
-            )
+            .query_opt("SELECT 1 FROM group_messages WHERE id = $1", &[&msg_id])
             .await
             .map_err(|e| e.to_string())?;
         Ok(row_opt.is_some())

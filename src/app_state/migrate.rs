@@ -1,5 +1,5 @@
 use deadpool_postgres::Pool;
-use log::info;
+use log::{info, warn};
 use sha2::{Digest, Sha256};
 
 use super::core::AppState;
@@ -163,15 +163,32 @@ impl AppState {
                 PRIMARY KEY (group_id, type)
             );
 
-            -- Группа получает username-ссылку: обязательный, без пробелов,
-            -- используется как идентификатор вида #username.
+            -- Группа: name — отображаемое имя, username — короткая ссылка-идентификатор
+            -- (латиница, цифры, подчёркивание). Падает без решётки: '#user' —
+            -- это адрес на клиенте, а не содержимое поля.
             ALTER TABLE groups ADD COLUMN IF NOT EXISTS username TEXT;
             ALTER TABLE groups ADD COLUMN IF NOT EXISTS description TEXT;
+            -- Виден ли список участников всем: по умолчанию да.
+            ALTER TABLE groups ADD COLUMN IF NOT EXISTS members_visible BOOLEAN NOT NULL DEFAULT TRUE;
+            -- Уникальный индекс снимаем на время правки: промежуточные значения
+            -- могут совпадать (например, две чисто русские ссылки дают пустую
+            -- строку), а итог обязан быть уникальным.
+            DROP INDEX IF EXISTS idx_groups_username;
             UPDATE groups SET username = LOWER(REGEXP_REPLACE(name, '[^A-Za-z0-9_]', '_'))
                 WHERE username IS NULL;
-            UPDATE groups SET username = username || '_' || SUBSTRING(id, 1, 8)
-                WHERE username ~ '^_+$' OR username IN (SELECT username FROM groups GROUP BY username HAVING COUNT(*) > 1);
+            -- Кириллица не должна просачиваться в ссылку: всё, что не латиница,
+            -- цифра или подчёркивание, вырезаем и схлопываем подряд идущие '_'.
+            UPDATE groups
+                SET username = TRIM(BOTH '_' FROM REGEXP_REPLACE(REGEXP_REPLACE(LTRIM(COALESCE(username, ''), '#'), '[^A-Za-z0-9_]', '', 'g'), '_+', '_', 'g'));
+            -- Если от названия ничего не осталось ('Ансамбль', 'тест'), слаг
+            -- строим из id — он гарантированно уникален и латинский.
+            UPDATE groups
+                SET username = 'group_' || SUBSTRING(REPLACE(id, '-', ''), 1, 8)
+                WHERE username IS NULL OR username = '' OR LENGTH(username) < 3;
+            UPDATE groups SET username = username || '_' || SUBSTRING(REPLACE(id, '-', ''), 1, 8)
+                WHERE username IN (SELECT username FROM groups GROUP BY username HAVING COUNT(*) > 1);
             CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_username ON groups(LOWER(username));
+
 
             -- Закреплённые сообщения: NULL = не закреплено.
             ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
@@ -245,6 +262,31 @@ impl AppState {
             info!("Миграция: все пользователи уже имеют phone_hash.");
         }
         // ==========================================================
+
+        match client
+            .query(
+                "SELECT name, username FROM groups ORDER BY LOWER(username)",
+                &[],
+            )
+            .await
+        {
+            Ok(rows) => {
+                info!(
+                    "Группы после миграции (name → username): {} шт.",
+                    rows.len()
+                );
+                for row in rows {
+                    let name: Option<String> = row.get(0);
+                    let username: Option<String> = row.get(1);
+                    info!(
+                        "  name={:?} username={:?}",
+                        name.unwrap_or_default(),
+                        username.unwrap_or_default()
+                    );
+                }
+            }
+            Err(e) => warn!("Не удалось прочитать список групп: {}", e),
+        }
 
         info!(
             "База данных PostgreSQL успешно инициализирована (с поддержкой V{}).",
