@@ -263,6 +263,51 @@ impl AppState {
         }
         // ==========================================================
 
+        // Кириллические названия выше превратились в ссылки-заглушки
+        // 'group_<id>'. Строим осмысленный слаг транслитерацией,
+        // не трогая уже нормальные латинские ссылки.
+        if let Ok(rows) = client
+            .query("SELECT id, name, username FROM groups", &[])
+            .await
+        {
+            for row in rows {
+                let id: String = row.get(0);
+                let name: Option<String> = row.get(1);
+                let username: Option<String> = row.get(2);
+                let current = username.unwrap_or_default();
+                if !current.is_empty() && !current.starts_with("group_") {
+                    continue;
+                }
+                let slug = slugify_group_name(&name.clone().unwrap_or_default());
+                if slug.chars().count() < 3 {
+                    continue;
+                }
+                let taken = client
+                    .query_opt(
+                        "SELECT 1 FROM groups WHERE LOWER(username) = LOWER($1) AND id <> $2",
+                        &[&slug, &id],
+                    )
+                    .await
+                    .ok()
+                    .flatten();
+                let final_slug = if taken.is_some() {
+                    let tail: String = id.replace('-', "").chars().take(8).collect();
+                    format!("{}_{}", slug, tail)
+                } else {
+                    slug
+                };
+                if let Err(e) = client
+                    .execute(
+                        "UPDATE groups SET username = $2 WHERE id = $1",
+                        &[&id, &final_slug],
+                    )
+                    .await
+                {
+                    warn!("Не удалось обновить ссылку группы {:?}: {}", name, e);
+                }
+            }
+        }
+
         match client
             .query(
                 "SELECT name, username FROM groups ORDER BY LOWER(username)",
@@ -294,4 +339,74 @@ impl AppState {
         );
         Ok(())
     }
+}
+
+/// Буква кириллицы в латиницу для короткой ссылки группы.
+fn translit_group_char(c: char) -> Option<&'static str> {
+    Some(match c {
+        'а' => "a",
+        'б' => "b",
+        'в' => "v",
+        'г' => "g",
+        'д' => "d",
+        'е' => "e",
+        'ё' => "e",
+        'ж' => "zh",
+        'з' => "z",
+        'и' => "i",
+        'й' => "y",
+        'к' => "k",
+        'л' => "l",
+        'м' => "m",
+        'н' => "n",
+        'о' => "o",
+        'п' => "p",
+        'р' => "r",
+        'с' => "s",
+        'т' => "t",
+        'у' => "u",
+        'ф' => "f",
+        'х' => "h",
+        'ц' => "c",
+        'ч' => "ch",
+        'ш' => "sh",
+        'щ' => "sch",
+        'ъ' => "",
+        'ы' => "y",
+        'ь' => "",
+        'э' => "e",
+        'ю' => "yu",
+        'я' => "ya",
+        _ => return None,
+    })
+}
+
+/// Осмысленная ссылка из названия группы: «Ансамбль» → «ansambl».
+fn slugify_group_name(name: &str) -> String {
+    let mut raw = String::new();
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            raw.push(ch);
+        } else if ch.is_whitespace() || ch == '_' || ch == '-' {
+            raw.push('_');
+        } else if let Some(latin) = translit_group_char(ch) {
+            raw.push_str(latin);
+        }
+    }
+    let mut collapsed = String::new();
+    let mut prev_underscore = false;
+    for ch in raw.chars() {
+        if ch == '_' {
+            if !prev_underscore {
+                collapsed.push('_');
+            }
+            prev_underscore = true;
+        } else {
+            collapsed.push(ch);
+            prev_underscore = false;
+        }
+    }
+    let trimmed = collapsed.trim_matches('_');
+    let limited: String = trimmed.chars().take(32).collect();
+    limited
 }

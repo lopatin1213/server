@@ -223,13 +223,10 @@ impl AppState {
         }
 
         // Персональной записи нет — работает базовый набор роли.
-        // У админа он свой ('admin'), а не набор обычного участника:
-        // иначе снятие права у роли user отнимало бы его у админов.
-        let role_key = if role.as_deref() == Some("admin") {
-            "admin"
-        } else {
-            "user"
-        };
+        // Отдельных базовых прав у администрации нет: база у всех
+        // одна, как у обычного участника. Всё сверх неё выдаётся
+        // персонально.
+        let role_key = "user";
 
         let row_role = client
             .query_opt(
@@ -620,7 +617,7 @@ impl AppState {
         let row_opt = client
             .query_opt(
                 "SELECT username, name, description, creator_id FROM groups \
-                 WHERE LOWER(username) = LOWER($1)",
+                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
                 &[&group_username],
             )
             .await
@@ -663,7 +660,8 @@ impl AppState {
         }
         let n = client
             .execute(
-                "UPDATE groups SET name = $2 WHERE LOWER(username) = LOWER($1)",
+                "UPDATE groups SET name = $2 \
+                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
                 &[&group_username, &new_name],
             )
             .await
@@ -700,7 +698,8 @@ impl AppState {
         }
         let n = client
             .execute(
-                "UPDATE groups SET username = $2 WHERE LOWER(username) = LOWER($1)",
+                "UPDATE groups SET username = $2 \
+                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
                 &[&old_username, &new_username],
             )
             .await

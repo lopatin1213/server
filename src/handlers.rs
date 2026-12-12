@@ -2201,17 +2201,9 @@ impl Ctx {
         let role_perm = |role: &str| -> Vec<String> {
             if let Some(v) = find_perm(role) {
                 v
-            } else if role == "admin" {
-                // Свой набор у админа: не наследует права роли user,
-                // иначе снятие права у user отнимало бы его у админов.
-                let mut v = default_user.clone();
-                for p in ["pin", "profile", "delete"] {
-                    v.push(p.to_string());
-                }
-                v
-            } else if role == "user" || role == "member" {
-                // `member` — старое имя роли `user`: право писать в группу
-                // есть у любого участника по умолчанию.
+            } else if role == "admin" || role == "user" || role == "member" {
+                // Базовые права у всех одинаковые: отдельного набора
+                // у администрации нет. Всё сверх базы выдаётся персонально.
                 default_user.clone()
             } else {
                 Vec::new()
