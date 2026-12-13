@@ -210,6 +210,34 @@ impl Ctx {
                     let pattern = format!("%{}%", query);
                     let mut out: Vec<String> = Vec::new();
 
+                    // Пользователи по username/имени/display_name (даже без истории).
+                    let rows = client
+                        .query(
+                            "SELECT id, username, COALESCE(display_name, '') \
+                             FROM users \
+                             WHERE id != $1 AND \
+                                   (LOWER(username) LIKE LOWER($2) OR \
+                                    LOWER(COALESCE(display_name, '')) LIKE LOWER($2)) \
+                             ORDER BY LOWER(username) LIMIT 20",
+                            &[&my_user_id, &pattern],
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for row in rows {
+                        let _id: i64 = row.get(0);
+                        let username: String = row.get(1);
+                        let disp: String = row.get(2);
+                        let shown = if disp.is_empty() {
+                            username.clone()
+                        } else {
+                            disp
+                        };
+                        out.push(format!(
+                            "Пользователь|0|@{}|{}|{}",
+                            username, shown, shown
+                        ));
+                    }
+
                     // Личные сообщения, где я участник диалога.
                     let rows = client
                         .query(
@@ -299,7 +327,16 @@ impl Ctx {
                     "[Система] Использование: /pinned <p|g|c> <чат>".to_string()
                 } else {
                     let chat = args[1].trim_start_matches('#').trim_start_matches('&');
-                    match args[0] {
+                    let kind = match args[0] {
+                        "p" => MSG_KIND_PERSONAL,
+                        "g" => MSG_KIND_GROUP,
+                        "c" => MSG_KIND_CHANNEL,
+                        _ => {
+                            return "[Система] Использование: /pinned <p|g|c> <чат>".to_string()
+                        }
+                    };
+                    // Получаем id закреплённых сообщений для чата.
+                    let ids: Vec<i64> = match args[0] {
                         "p" => {
                             let client = match state.db.get().await {
                                 Ok(c) => c,
@@ -315,23 +352,53 @@ impl Ctx {
                                 Ok(Some(r)) => {
                                     let peer_id: String = r.get(0);
                                     match state.get_pinned_personal(my_user_id, &peer_id).await {
-                                        Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
-                                        Err(e) => format!("[Система] Ошибка: {}", e),
+                                        Ok(ids) => ids,
+                                        Err(e) => return format!("[Система] Ошибка: {}", e),
                                     }
                                 }
-                                Ok(None) => "[Система] Пользователь не найден".to_string(),
-                                Err(e) => format!("[Система] Ошибка: {}", e),
+                                Ok(None) => return "[Система] Пользователь не найден".to_string(),
+                                Err(e) => return format!("[Система] Ошибка: {}", e),
                             }
                         }
                         "g" => match state.get_pinned_group(chat).await {
-                            Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
+                            Ok(ids) => ids,
+                            Err(e) => return format!("[Система] Ошибка: {}", e),
                         },
                         "c" => match state.get_pinned_channel(chat).await {
-                            Ok(ids) => format!("[Система] Закреплённые: {:?}", ids),
-                            Err(e) => format!("[Система] Ошибка: {}", e),
+                            Ok(ids) => ids,
+                            Err(e) => return format!("[Система] Ошибка: {}", e),
                         },
-                        _ => "[Система] Использование: /pinned <p|g|c> <чат>".to_string(),
+                        _ => Vec::new(),
+                    };
+
+                    if ids.is_empty() {
+                        "[Система] Закреплённых сообщений нет".to_string()
+                    } else {
+                        let me = my_user_id.to_string();
+                        match state.get_messages_by_ids(kind, &ids, &me).await {
+                            Ok(msgs) => {
+                                let mut out: Vec<String> = Vec::new();
+                                for (id, sender, recipient, content, _ts, _reply, _a, _b, _c2, _d)
+                                    in msgs
+                                {
+                                    let (label, chat): (&str, String) = match kind {
+                                        MSG_KIND_PERSONAL => ("Личное", recipient),
+                                        MSG_KIND_GROUP => ("Группа", format!("#{}", recipient)),
+                                        MSG_KIND_CHANNEL => ("Канал", format!("&{}", recipient)),
+                                        _ => ("Личное", recipient),
+                                    };
+                                    out.push(format!(
+                                        "{}|{}|{}|{}|{}",
+                                        label, id, chat, sender, content
+                                    ));
+                                }
+                                format!(
+                                    "[Система] Закреплённые: {}",
+                                    out.join(" ;; ")
+                                )
+                            }
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
                     }
                 }
             }
