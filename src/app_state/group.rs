@@ -238,7 +238,7 @@ impl AppState {
             .await
             .map_err(|e| e.to_string())?;
 
-        let mut granted = row_role
+        let granted = row_role
             .map(|r| r.get::<_, Vec<String>>(0))
             .unwrap_or_else(|| {
                 if role_key == "user" {

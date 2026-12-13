@@ -17,11 +17,8 @@ tokio = { version = "1", features = ["full", "signal"] }
 tokio-tungstenite = "0.21"
 tungstenite = "0.29.0"
 futures-util = "0.3"
-axum = { version = "0.8", features = ["ws"] }   # (для возможного расширения)
 
-# HTTP-клиент для FCM
-reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
-jsonwebtoken = "8"
+# Python-мост для FCM
 pyo3 = { version = "0.23", features = ["extension-module", "auto-initialize"] }
 
 # Работа с данными (POSTGRES)
@@ -36,6 +33,5 @@ chrono = "0.4"
 # Логирование
 env_logger = "0.10"
 log = "0.4"
-hex = "0.4.3"
 dashmap = "5.5.3"
 dotenvy = "0.15.7"

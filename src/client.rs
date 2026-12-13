@@ -224,7 +224,6 @@ impl Ctx {
                         .await
                         .map_err(|e| e.to_string())?;
                     for row in rows {
-                        let _id: i64 = row.get(0);
                         let username: String = row.get(1);
                         let disp: String = row.get(2);
                         let shown = if disp.is_empty() {
@@ -481,7 +480,7 @@ impl Ctx {
                     let subject = args[1].to_string();
                     let permission = args[2].to_string();
                     let enabled =
-                        matches!(args[3].to_lowercase().as_str(), "on" | "1" | "true" | "on");
+                        matches!(args[3].to_lowercase().as_str(), "on" | "1" | "true");
                     let my_role = state
                         .group_role_of(&group, my_user_id)
                         .await
