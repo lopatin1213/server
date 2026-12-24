@@ -611,7 +611,7 @@ pub async fn send_chat_history(
              FROM group_messages gm
              JOIN groups g ON gm.group_id = g.id
              LEFT JOIN hidden_messages h ON h.kind = 2 AND h.msg_id = gm.id AND h.user_id = $1
-             WHERE g.name = $2 AND gm.id < $3 AND h.msg_id IS NULL
+             WHERE LOWER(g.username) = LOWER($2) AND gm.id < $3 AND h.msg_id IS NULL
              ORDER BY gm.id DESC LIMIT $4"
         ).await.unwrap();
 

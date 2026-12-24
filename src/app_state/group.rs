@@ -36,7 +36,7 @@ impl AppState {
 
         let taken = tx
             .query_opt(
-                "SELECT 1 FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                "SELECT 1 FROM groups WHERE LOWER(username) = LOWER($1)",
                 &[&username],
             )
             .await
@@ -69,7 +69,7 @@ impl AppState {
     pub async fn join_group(&self, group_name: &str, user_id: &str) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -88,7 +88,7 @@ impl AppState {
     pub async fn leave_group(&self, group_name: &str, user_id: &str) -> Result<(), String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -112,7 +112,7 @@ impl AppState {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
             .query_opt(
-                "SELECT creator_id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                "SELECT creator_id FROM groups WHERE LOWER(username) = LOWER($1)",
                 &[&group_name],
             )
             .await
@@ -124,7 +124,7 @@ impl AppState {
                 return Ok(false); // Не владелец
             }
             client
-                .execute("DELETE FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
+                .execute("DELETE FROM groups WHERE LOWER(username) = LOWER($1)", &[&group_name])
                 .await
                 .map_err(|e| format!("Ошибка удаления группы: {}", e))?;
             Ok(true)
@@ -136,7 +136,7 @@ impl AppState {
     pub async fn get_group_members(&self, group_name: &str) -> Result<Vec<String>, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let rows = client.query(
-            "SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1))",
+            "SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.username) = LOWER($1)",
             &[&group_name],
         ).await.map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -153,7 +153,7 @@ impl AppState {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
             .query_opt(
-                "SELECT g.name, gm.sender_id, COALESCE(gmem.role, '') \
+                "SELECT g.username, gm.sender_id, COALESCE(gmem.role, '') \
                  FROM group_messages gm \
                  JOIN groups g ON gm.group_id = g.id \
                  LEFT JOIN group_members gmem ON gmem.group_id = gm.group_id AND gmem.user_id = $2 \
@@ -183,7 +183,7 @@ impl AppState {
             .query_opt(
                 "SELECT gm.role FROM group_members gm \
                  JOIN groups g ON gm.group_id = g.id \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) \
+                 WHERE LOWER(g.username) = LOWER($1) \
                    AND gm.user_id = $2",
                 &[&group_name, &user_id],
             )
@@ -196,7 +196,7 @@ impl AppState {
         let creator = client
             .query_opt(
                 "SELECT 1 FROM groups g \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) \
+                 WHERE LOWER(g.username) = LOWER($1) \
                    AND g.creator_id = $2",
                 &[&group_name, &user_id],
             )
@@ -210,7 +210,7 @@ impl AppState {
             .query_opt(
                 "SELECT permissions FROM group_permissions gp \
                  JOIN groups g ON gp.group_id = g.id \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gp.type = $2",
+                 WHERE LOWER(g.username) = LOWER($1) AND gp.type = $2",
                 &[&group_name, &user_id],
             )
             .await
@@ -232,7 +232,7 @@ impl AppState {
             .query_opt(
                 "SELECT permissions FROM group_permissions gp \
                  JOIN groups g ON gp.group_id = g.id \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gp.type = $2",
+                 WHERE LOWER(g.username) = LOWER($1) AND gp.type = $2",
                 &[&group_name, &role_key],
             )
             .await
@@ -296,7 +296,7 @@ impl AppState {
 
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let group_row = client
-            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Группа не найдена".to_string())?;
@@ -346,7 +346,7 @@ impl AppState {
         // у него осталась старая роль (данные миграции бывают неполными).
         let creator_row = client
             .query_opt(
-                "SELECT 1 FROM groups g WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND g.creator_id = $2",
+                "SELECT 1 FROM groups g WHERE LOWER(g.username) = LOWER($1) AND g.creator_id = $2",
                 &[&group_name, &user_id],
             )
             .await
@@ -358,7 +358,7 @@ impl AppState {
         let row_opt = client
             .query_opt(
                 "SELECT gm.role FROM group_members gm JOIN groups g ON gm.group_id = g.id \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) AND gm.user_id = $2",
+                 WHERE LOWER(g.username) = LOWER($1) AND gm.user_id = $2",
                 &[&group_name, &user_id],
             )
             .await
@@ -388,7 +388,7 @@ impl AppState {
             .execute(
                 "UPDATE group_members SET role = $3 \
                  WHERE user_id = $2 AND group_id = (SELECT id FROM groups \
-                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1))",
+                 WHERE LOWER(username) = LOWER($1))",
                 &[&group_name, &user_id, &role],
             )
             .await
@@ -431,7 +431,7 @@ impl AppState {
             .query_opt(
                 "SELECT 1 FROM groups g \
                  JOIN users u ON u.id = g.creator_id \
-                 WHERE (LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1)) \
+                 WHERE LOWER(g.username) = LOWER($1) \
                    AND LOWER(u.username) = LOWER($2)",
                 &[&group_name, &username],
             )
@@ -462,7 +462,7 @@ impl AppState {
         let rows = client
             .query(
                 "SELECT gm.user_id, gm.role FROM group_members gm JOIN groups g ON gm.group_id = g.id \
-                 WHERE LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1) \
+                 WHERE LOWER(g.username) = LOWER($1) \
                  ORDER BY gm.role, gm.joined_at",
                 &[&group_name],
             )
@@ -488,7 +488,7 @@ impl AppState {
             .query(
                 "SELECT gp.type, gp.permissions FROM group_permissions gp \
                  JOIN groups g ON gp.group_id = g.id \
-                 WHERE LOWER(g.username) = LOWER($1) OR LOWER(g.name) = LOWER($1) \
+                 WHERE LOWER(g.username) = LOWER($1) \
                  ORDER BY gp.type",
                 &[&group_name],
             )
@@ -594,7 +594,7 @@ impl AppState {
         let row = client
             .query_opt(
                 "SELECT name FROM groups \
-                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                 WHERE LOWER(username) = LOWER($1)",
                 &[&group_name],
             )
             .await;
@@ -617,7 +617,7 @@ impl AppState {
         let row_opt = client
             .query_opt(
                 "SELECT username, name, description, creator_id FROM groups \
-                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                 WHERE LOWER(username) = LOWER($1)",
                 &[&group_username],
             )
             .await
@@ -661,7 +661,7 @@ impl AppState {
         let n = client
             .execute(
                 "UPDATE groups SET name = $2 \
-                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                 WHERE LOWER(username) = LOWER($1)",
                 &[&group_username, &new_name],
             )
             .await
@@ -699,7 +699,7 @@ impl AppState {
         let n = client
             .execute(
                 "UPDATE groups SET username = $2 \
-                 WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)",
+                 WHERE LOWER(username) = LOWER($1)",
                 &[&old_username, &new_username],
             )
             .await
@@ -763,7 +763,7 @@ impl AppState {
     ) -> Result<i64, String> {
         let client = self.db.get().await.map_err(|e| e.to_string())?;
         let row_opt = client
-            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1) OR LOWER(name) = LOWER($1)", &[&group_name])
+            .query_opt("SELECT id FROM groups WHERE LOWER(username) = LOWER($1)", &[&group_name])
             .await
             .map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
@@ -805,7 +805,7 @@ impl AppState {
         let stmt = client
             .prepare_cached(
                 "WITH ranked AS (
-                SELECT gm.id, g.name AS group_name,
+                SELECT gm.id, g.username AS group_name,
                        gm.sender_id, gm.content,
                        (EXTRACT(EPOCH FROM gm.sent_at) * 1000)::bigint AS ts,
                        gm.reply_to_id, gm.first_read_at,

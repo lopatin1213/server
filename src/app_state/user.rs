@@ -668,7 +668,7 @@ impl AppState {
                 }
             }
             MSG_KIND_GROUP => {
-                let rows = client.query("SELECT gm.id, g.name, gm.sender_id, gm.content, (EXTRACT(EPOCH FROM gm.sent_at) * 1000)::bigint, gm.reply_to_id, gm.first_read_at, gm.edited FROM group_messages gm JOIN groups g ON gm.group_id = g.id JOIN group_members gmem ON gmem.group_id = g.id AND gmem.user_id = $1 LEFT JOIN hidden_messages h ON h.kind = 2 AND h.msg_id = gm.id AND h.user_id = $1 WHERE gm.id = ANY($2) AND h.msg_id IS NULL", &[&user_id, &ids]).await.map_err(|e| e.to_string())?;
+                let rows = client.query("SELECT gm.id, g.username, gm.sender_id, gm.content, (EXTRACT(EPOCH FROM gm.sent_at) * 1000)::bigint, gm.reply_to_id, gm.first_read_at, gm.edited FROM group_messages gm JOIN groups g ON gm.group_id = g.id JOIN group_members gmem ON gmem.group_id = g.id AND gmem.user_id = $1 LEFT JOIN hidden_messages h ON h.kind = 2 AND h.msg_id = gm.id AND h.user_id = $1 WHERE gm.id = ANY($2) AND h.msg_id IS NULL", &[&user_id, &ids]).await.map_err(|e| e.to_string())?;
                 for row in rows {
                     let sender_id: String = row.get(2);
                     let is_sender = sender_id == user_id;

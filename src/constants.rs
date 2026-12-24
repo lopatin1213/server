@@ -2,7 +2,7 @@ use std::time::Duration as StdDuration;
 
 // ==================== Версия протокола ====================
 pub const MIN_PROTO_VERSION: u16 = 3;
-pub const CURRENT_PROTO_VERSION: u16 = 8;
+pub const CURRENT_PROTO_VERSION: u16 = 10;
 
 pub const HANDSHAKE_OK: u8 = 0x00;
 pub const HANDSHAKE_REJECT: u8 = 0xFF;
@@ -21,6 +21,8 @@ pub const MSG_TYPE_SECURE_COMMAND: u8 = 0x0A;
 pub const MSG_TYPE_REACTION: u8 = 0x0B;
 pub const MSG_TYPE_INVALIDATE_CACHE: u8 = 0x0C;
 pub const MSG_TYPE_GROUP_STATE: u8 = 0x0D;
+pub const MSG_TYPE_DELETE_BATCH: u8 = 0x0E;
+pub const MSG_TYPE_CHANNEL_STATE: u8 = 0x0F;
 
 pub const MSG_KIND_PERSONAL: u8 = 1;
 pub const MSG_KIND_GROUP: u8 = 2;

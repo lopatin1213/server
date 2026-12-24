@@ -100,9 +100,10 @@ impl Ctx {
             }
             "/joingroup" => {
                 if args.is_empty() {
-                    "[Система] Использование: /joingroup <название>".to_string()
+                    "[Система] Использование: /joingroup <#username>".to_string()
                 } else {
                     let group_name = args.join(" ");
+                    let group_name = group_name.trim_start_matches('#').to_string();
                     match state.join_group(&group_name, my_user_id).await {
                         Ok(_) => format!("[Система] Вы присоединились к группе {}", group_name),
                         Err(e) => format!("[Система] Ошибка: {}", e),
@@ -111,9 +112,10 @@ impl Ctx {
             }
             "/leavegroup" => {
                 if args.is_empty() {
-                    "[Система] Использование: /leavegroup <название>".to_string()
+                    "[Система] Использование: /leavegroup <#username>".to_string()
                 } else {
                     let group_name = args.join(" ");
+                    let group_name = group_name.trim_start_matches('#').to_string();
                     match state.leave_group(&group_name, my_user_id).await {
                         Ok(_) => format!("[Система] Вы покинули группу {}", group_name),
                         Err(e) => format!("[Система] Ошибка: {}", e),
@@ -691,9 +693,10 @@ impl Ctx {
             }
             "/groupmembers" => {
                 if args.is_empty() {
-                    "[Система] Использование: /groupmembers <название>".to_string()
+                    "[Система] Использование: /groupmembers <#username>".to_string()
                 } else {
                     let group_name = args.join(" ");
+                    let group_name = group_name.trim_start_matches('#').to_string();
                     match state.get_group_members(&group_name).await {
                         Ok(ids) => {
                             let mut names = Vec::new();
@@ -861,7 +864,36 @@ impl Ctx {
             }.await;
 
                 match result {
-                    Ok(users) => {
+                    Ok(mut users) => {
+                        // Всегда добавляем текущего пользователя в любой ответ
+                        // /listusers, чтобы клиент знал свой профиль
+                        // (phone|username|display_name|last_seen).
+                        if let Ok(client) = state.db.get().await {
+                            if let Ok(Some(row)) = client
+                                .query_opt(
+                                    "SELECT phone, username, COALESCE(display_name, ''), COALESCE(last_seen, 0) FROM users WHERE id = $1",
+                                    &[&uid],
+                                )
+                                .await
+                            {
+                                let self_username: String = row.get(1);
+                                let already = users.iter().any(|u| {
+                                    u.split('|')
+                                        .nth(1)
+                                        .map(|name| name == self_username)
+                                        .unwrap_or(false)
+                                });
+                                if !already {
+                                    users.push(format!(
+                                        "{}|{}|{}|{}",
+                                        row.get::<_, String>(0),
+                                        self_username,
+                                        row.get::<_, String>(2),
+                                        row.get::<_, i64>(3)
+                                    ));
+                                }
+                            }
+                        }
                         if users.is_empty() {
                             "[Система] Нет зарегистрированных пользователей".to_string()
                         } else {
@@ -1666,7 +1698,17 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
                 continue;
             }
 
-            if !session.check_rate_limit() {
+            let msg_type = data[0];
+
+            // Rate limit применяется только к активным командам/сообщениям:
+            // MSG_TYPE_USER (0x01), MSG_TYPE_COMMAND (0x03),
+            // MSG_TYPE_EDIT (0x08), MSG_TYPE_REACTION (0x0B).
+            // Остальные типы (чтение, удаление, логаут, сервисные) не лимитируются.
+            if matches!(
+                msg_type,
+                MSG_TYPE_USER | MSG_TYPE_COMMAND | MSG_TYPE_EDIT | MSG_TYPE_REACTION
+            ) && !session.check_rate_limit()
+            {
                 let _ = send_system_message(
                     &session.tx,
                     "[Система] Слишком много сообщений, подождите",
@@ -1674,8 +1716,6 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
                 .await;
                 continue;
             }
-
-            let msg_type = data[0];
 
             match msg_type {
                 MSG_TYPE_USER => {
@@ -1689,6 +1729,9 @@ pub async fn handle_client(stream: TcpStream, state: Arc<AppState>) {
                 }
                 MSG_TYPE_DELETE => {
                     ctx.handle_delete(&data).await;
+                }
+                MSG_TYPE_DELETE_BATCH => {
+                    ctx.handle_delete_batch(&data).await;
                 }
                 MSG_TYPE_LOGOUT => {
                     ctx.handle_logout(&data).await;

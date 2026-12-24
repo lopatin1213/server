@@ -372,7 +372,7 @@ impl Ctx {
             let is_member = {
                 match self.state.db.get().await {
 
-                                Ok(client) => client.query_opt("SELECT 1 FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE g.name = $1 AND gm.user_id = $2", &[&group_name, &self.my_user_id]).await.map(|opt| opt.is_some()).unwrap_or(false),
+                                Ok(client) => client.query_opt("SELECT 1 FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.username) = LOWER($1) AND gm.user_id = $2", &[&group_name, &self.my_user_id]).await.map(|opt| opt.is_some()).unwrap_or(false),
 
                                 Err(_) => false
 
@@ -944,7 +944,7 @@ impl Ctx {
 
                 if let Ok(client) = self.state.db.get().await
 
-                                && let Ok(Some(row)) = client.query_opt("SELECT gm.sender_id, (EXTRACT(EPOCH FROM gm.sent_at) * 1000)::bigint, gm.reply_to_id, gm.first_read_at, g.name FROM group_messages gm JOIN groups g ON gm.group_id = g.id WHERE gm.id = $1", &[&msg_id]).await {
+                                && let Ok(Some(row)) = client.query_opt("SELECT gm.sender_id, (EXTRACT(EPOCH FROM gm.sent_at) * 1000)::bigint, gm.reply_to_id, gm.first_read_at, g.username FROM group_messages gm JOIN groups g ON gm.group_id = g.id WHERE gm.id = $1", &[&msg_id]).await {
 
                                 sender_id_opt = Some(row.get::<_, String>(0));
 
@@ -1929,6 +1929,42 @@ impl Ctx {
         }
     }
 
+    pub async fn handle_delete_batch(&self, data: &[u8]) {
+        // Формат: [0x0E][kind][dtype][count: u16 BE][msg_id i64 BE ... * count]
+        let rest = &data[1..];
+
+        if rest.len() < 1 + 1 + 2 {
+            warn!("0x0E (батч delete): мало данных");
+            return;
+        }
+
+        let kind = rest[0];
+        let dtype = rest[1];
+        let count = u16::from_be_bytes([rest[2], rest[3]]) as usize;
+
+        if rest.len() < 4 + count * 8 {
+            warn!("0x0E (батч delete): недостаточно msg_id");
+            return;
+        }
+
+        for i in 0..count {
+            let start = 4 + i * 8;
+            let msg_id = i64::from_be_bytes(rest[start..start + 8].try_into().unwrap());
+            if msg_id == 0 {
+                continue;
+            }
+
+            // Строим обычный delete-пакет и обрабатываем тем же кодом, что и
+            // одиночное удаление (права, lookups, рассылки, FCM).
+            let mut pkt = Vec::with_capacity(11);
+            pkt.push(MSG_TYPE_DELETE);
+            pkt.extend_from_slice(&msg_id.to_be_bytes());
+            pkt.push(kind);
+            pkt.push(dtype);
+            self.handle_delete(&pkt).await;
+        }
+    }
+
     pub async fn handle_logout(&self, data: &[u8]) {
         let rest = &data[1..];
 
@@ -2319,6 +2355,137 @@ impl Ctx {
         }
     }
 
+    pub async fn send_channel_state(&self, channel: &str) {
+        let channel_name = channel
+            .trim_start_matches('&')
+            .trim_start_matches('#')
+            .trim();
+
+        let client = match self.state.db.get().await {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = send_system_message(&self.tx, &format!("[Система] Ошибка: {}", e)).await;
+                return;
+            }
+        };
+
+        let row_opt = match client
+            .query_opt(
+                "SELECT id, creator_id FROM channels WHERE name = $1",
+                &[&channel_name],
+            )
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = send_system_message(&self.tx, &format!("[Система] Ошибка: {}", e)).await;
+                return;
+            }
+        };
+
+        let row = match row_opt {
+            Some(r) => r,
+            None => {
+                let _ = send_system_message(&self.tx, "[Система] Канал не найден").await;
+                return;
+            }
+        };
+
+        let channel_id: String = row.get(0);
+        let creator_id: String = row.get(1);
+        let creator_username = self.state.resolve_username(&creator_id).await;
+        // Админ канала — его создатель (владелец): только ему отдаём список участников.
+        let can_manage = creator_id == self.my_user_id;
+
+        let subscribed = client
+            .query_opt(
+                "SELECT 1 FROM channel_subscribers WHERE channel_id = $1 AND user_id = $2",
+                &[&channel_id, &self.my_user_id],
+            )
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+
+        let members_count: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM channel_subscribers WHERE channel_id = $1",
+                &[&channel_id],
+            )
+            .await
+            .map(|r| r.get(0))
+            .unwrap_or(0);
+
+        let mut members_json: Vec<serde_json::Value> = Vec::new();
+        if can_manage {
+            match client
+                .query(
+                    "SELECT user_id FROM channel_subscribers WHERE channel_id = $1 \
+                     ORDER BY subscribed_at, user_id",
+                    &[&channel_id],
+                )
+                .await
+            {
+                Ok(rows) => {
+                    for r in rows {
+                        let uid: String = r.get(0);
+                        let username = self.state.resolve_username(&uid).await;
+                        let role = if uid == creator_id { "owner" } else { "subscriber" };
+                        members_json.push(json!({
+                            "username": username,
+                            "role": role,
+                        }));
+                    }
+                }
+                Err(e) => {
+                    let _ = send_system_message(&self.tx, &format!("[Система] Ошибка: {}", e))
+                        .await;
+                    return;
+                }
+            }
+        }
+
+        let my_role = if can_manage {
+            "owner"
+        } else if subscribed {
+            "subscriber"
+        } else {
+            "guest"
+        };
+
+        let payload = json!({
+            "channel": channel_name,
+            "name": channel_name,
+            "creator": creator_username,
+            "my_role": my_role,
+            "can_manage": can_manage,
+            "is_subscribed": subscribed,
+            "members_count": members_count,
+            "members": members_json,
+        });
+
+        let bytes = payload.to_string().into_bytes();
+        let mut data = Vec::with_capacity(1 + 4 + bytes.len());
+        data.push(MSG_TYPE_CHANNEL_STATE);
+        data.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        data.extend_from_slice(&bytes);
+
+        info!(
+            "Отправка состояния канала '{}' для {}: can_manage={}, участников отдано {}",
+            channel_name,
+            self.my_username,
+            can_manage,
+            members_json.len()
+        );
+        match self.tx.send(Message::Binary(data)) {
+            Ok(_) => info!("Состояние канала '{}' отправлено клиенту", channel_name),
+            Err(e) => error!(
+                "Не удалось отправить состояние канала '{}': {}",
+                channel_name, e
+            ),
+        }
+    }
+
     pub async fn handle_command(&self, data: &[u8]) {
         let rest = &data[1..];
 
@@ -2367,6 +2534,15 @@ impl Ctx {
             let parts: Vec<&str> = cmd.split_whitespace().collect();
             if parts.len() >= 2 {
                 self.send_group_state(parts[1]).await;
+            }
+            return;
+        }
+
+        if cmd.starts_with("/channel_state") {
+            // Название канала может содержать пробелы — берём всё после команды.
+            let name = cmd["/channel_state".len()..].trim();
+            if !name.is_empty() {
+                self.send_channel_state(name).await;
             }
             return;
         }
@@ -2626,7 +2802,7 @@ impl Ctx {
 
             MSG_KIND_GROUP => {
                 if let Ok(client) = self.state.db.get().await {
-                    if let Ok(Some(row)) = client.query_opt("SELECT g.name FROM group_messages gm JOIN groups g ON gm.group_id = g.id WHERE gm.id = $1", &[&msg_id]).await {
+                    if let Ok(Some(row)) = client.query_opt("SELECT g.username FROM group_messages gm JOIN groups g ON gm.group_id = g.id WHERE gm.id = $1", &[&msg_id]).await {
 
                                     let gname: String = row.get(0);
 
