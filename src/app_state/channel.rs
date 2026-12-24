@@ -21,7 +21,7 @@ impl AppState {
         .map_err(|e| format!("Ошибка создания канала: {}", e))?;
 
         tx.execute(
-            "INSERT INTO channel_subscribers (channel_id, user_id) VALUES ($1, $2)",
+            "INSERT INTO channel_subscribers (channel_id, user_id, role) VALUES ($1, $2, 'owner')",
             &[&channel_id, &creator_id],
         )
         .await
@@ -112,6 +112,278 @@ impl AppState {
         ).await.map_err(|e| format!("Ошибка выполнения: {}", e))?;
 
         Ok(rows.into_iter().map(|r| r.get(0)).collect())
+    }
+
+    /// Базовые права обычного подписчика канала: по умолчанию канал
+    /// только для чтения, всё сверх этого выдаётся в настройках канала.
+    pub fn channel_default_user_permissions() -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Роль пользователя в канале: owner | admin | subscriber | "" (не подписан).
+    pub async fn channel_role_of(
+        &self,
+        channel_name: &str,
+        user_id: &str,
+    ) -> Result<String, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT c.creator_id, COALESCE(cs.role, '') \
+                 FROM channels c \
+                 LEFT JOIN channel_subscribers cs ON cs.channel_id = c.id AND cs.user_id = $2 \
+                 WHERE c.name = $1",
+                &[&channel_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let row = match row_opt {
+            Some(r) => r,
+            None => return Err("Канал не найден".to_string()),
+        };
+        let creator_id: String = row.get(0);
+        if creator_id == user_id {
+            return Ok("owner".to_string());
+        }
+        let db_role: String = row.get(1);
+        if db_role == "admin" {
+            Ok("admin".to_string())
+        } else if db_role.is_empty() {
+            Ok(String::new())
+        } else {
+            Ok("subscriber".to_string())
+        }
+    }
+
+    /// Меняет роль подписчика. Владельца трогать нельзя.
+    pub async fn set_channel_role(
+        &self,
+        channel_name: &str,
+        user_id: &str,
+        role: &str,
+    ) -> Result<(), String> {
+        if role != "admin" && role != "subscriber" {
+            return Err("Допустимые роли: admin, subscriber".to_string());
+        }
+        let current = self.channel_role_of(channel_name, user_id).await?;
+        if current.is_empty() {
+            return Err("Пользователь не подписан на канал".to_string());
+        }
+        if current == "owner" {
+            return Err("Нельзя изменить роль владельца канала".to_string());
+        }
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        client
+            .execute(
+                "UPDATE channel_subscribers SET role = $3 \
+                 WHERE user_id = $2 AND channel_id = (SELECT id FROM channels WHERE name = $1)",
+                &[&channel_name, &user_id, &role],
+            )
+            .await
+            .map_err(|e| format!("Ошибка смены роли: {}", e))?;
+        Ok(())
+    }
+
+    /// Права пользователя на действие в канале (та же модель, что у групп).
+    pub async fn channel_has_permission(
+        &self,
+        channel_name: &str,
+        user_id: &str,
+        permission: &str,
+    ) -> Result<bool, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let row_opt = client
+            .query_opt(
+                "SELECT c.id, c.creator_id, COALESCE(cs.role, '') \
+                 FROM channels c \
+                 LEFT JOIN channel_subscribers cs ON cs.channel_id = c.id AND cs.user_id = $2 \
+                 WHERE c.name = $1",
+                &[&channel_name, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let row = match row_opt {
+            Some(r) => r,
+            None => return Err("Канал не найден".to_string()),
+        };
+        let channel_id: String = row.get(0);
+        let creator_id: String = row.get(1);
+        let db_role: String = row.get(2);
+        if creator_id == user_id {
+            return Ok(true);
+        }
+        if db_role.is_empty() {
+            return Ok(false);
+        }
+        let role = if db_role == "admin" { "admin" } else { "subscriber" };
+
+        let personal = client
+            .query_opt(
+                "SELECT permissions FROM channel_permissions WHERE channel_id = $1 AND type = $2",
+                &[&channel_id, &user_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let granted: Vec<String> = if let Some(r) = personal {
+            r.get(0)
+        } else if role == "admin" {
+            let admin_row = client
+                .query_opt(
+                    "SELECT permissions FROM channel_permissions WHERE channel_id = $1 AND type = 'admin'",
+                    &[&channel_id],
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(r) = admin_row {
+                r.get(0)
+            } else {
+                let user_row = client
+                    .query_opt(
+                        "SELECT permissions FROM channel_permissions WHERE channel_id = $1 AND type = 'user'",
+                        &[&channel_id],
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                user_row
+                    .map(|r| r.get::<_, Vec<String>>(0))
+                    .unwrap_or_else(Self::channel_default_user_permissions)
+            }
+        } else {
+            let user_row = client
+                .query_opt(
+                    "SELECT permissions FROM channel_permissions WHERE channel_id = $1 AND type = 'user'",
+                    &[&channel_id],
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            user_row
+                .map(|r| r.get::<_, Vec<String>>(0))
+                .unwrap_or_else(Self::channel_default_user_permissions)
+        };
+
+        if granted.iter().any(|p| p == permission) {
+            return Ok(true);
+        }
+        // Админ канала может писать всегда, как и админ группы.
+        if permission == "write_message" {
+            return Ok(role == "admin");
+        }
+        Ok(false)
+    }
+
+    /// Выдаёт или отзывает право у роли или конкретного подписчика.
+    /// `permission_type` — 'user' (база подписчиков), 'admin' или user_id.
+    pub async fn set_channel_permission(
+        &self,
+        channel_name: &str,
+        permission_type: &str,
+        permission: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        if permission_type == "user" && enabled && (permission == "delete" || permission == "promote")
+        {
+            return Err(format!(
+                "Право {} выдаётся только администрации",
+                permission
+            ));
+        }
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let channel_row = client
+            .query_opt("SELECT id FROM channels WHERE name = $1", &[&channel_name])
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Канал не найден".to_string())?;
+        let channel_id: String = channel_row.get(0);
+
+        let current: Vec<String> = client
+            .query_opt(
+                "SELECT permissions FROM channel_permissions WHERE channel_id = $1 AND type = $2",
+                &[&channel_id, &permission_type],
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r| r.get::<_, Vec<String>>(0))
+            .unwrap_or_else(|| {
+                if permission_type == "user" {
+                    Self::channel_default_user_permissions()
+                } else {
+                    Vec::new()
+                }
+            });
+
+        let mut perms = current;
+        let already = perms.iter().any(|p| p == permission);
+        match (enabled, already) {
+            (true, true) | (false, false) => return Ok(()),
+            (true, false) => perms.push(permission.to_string()),
+            (false, true) => perms.retain(|p| p != permission),
+        }
+
+        client
+            .execute(
+                "INSERT INTO channel_permissions (channel_id, type, permissions) VALUES ($1, $2, $3) \
+                 ON CONFLICT (channel_id, type) DO UPDATE SET permissions = EXCLUDED.permissions",
+                &[&channel_id, &permission_type, &perms],
+            )
+            .await
+            .map_err(|e| format!("Ошибка сохранения прав: {}", e))?;
+        Ok(())
+    }
+
+    /// Все записи прав канала: (type, permissions).
+    pub async fn get_channel_permissions(
+        &self,
+        channel_name: &str,
+    ) -> Result<Vec<(String, Vec<String>)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT cp.type, cp.permissions FROM channel_permissions cp \
+                 JOIN channels c ON cp.channel_id = c.id \
+                 WHERE c.name = $1 ORDER BY cp.type",
+                &[&channel_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// Подписчики канала с ролями и id: (username, user_id, role).
+    pub async fn get_channel_roles_with_id(
+        &self,
+        channel_name: &str,
+    ) -> Result<Vec<(String, String, String)>, String> {
+        let client = self.db.get().await.map_err(|e| e.to_string())?;
+        let rows = client
+            .query(
+                "SELECT cs.user_id, cs.role, c.creator_id FROM channel_subscribers cs \
+                 JOIN channels c ON cs.channel_id = c.id WHERE c.name = $1 \
+                 ORDER BY cs.subscribed_at, cs.user_id",
+                &[&channel_name],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            let uid: String = r.get(0);
+            let db_role: String = r.get(1);
+            let creator_id: String = r.get(2);
+            let role = if uid == creator_id {
+                "owner".to_string()
+            } else if db_role == "admin" {
+                "admin".to_string()
+            } else {
+                "subscriber".to_string()
+            };
+            let username = self.resolve_username(&uid).await;
+            out.push((username, uid, role));
+        }
+        out.sort_by_key(|(_, _, role)| match role.as_str() {
+            "owner" => 0,
+            "admin" => 1,
+            _ => 2,
+        });
+        Ok(out)
     }
 
     pub async fn store_channel_message(

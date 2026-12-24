@@ -162,6 +162,21 @@ impl AppState {
                 permissions TEXT[] NOT NULL DEFAULT '{}',
                 PRIMARY KEY (group_id, type)
             );
+            -- Каналы: роли подписчиков (owner/admin/subscriber) и права по
+            -- аналогии с группами. type = 'user' — база подписчиков,
+            -- 'admin' — база админов, иначе user_id персональных прав.
+            CREATE TABLE IF NOT EXISTS channel_permissions (
+                channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                type TEXT NOT NULL,
+                permissions TEXT[] NOT NULL DEFAULT '{}',
+                PRIMARY KEY (channel_id, type)
+            );
+            ALTER TABLE channel_subscribers
+                ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'subscriber';
+            UPDATE channel_subscribers cs SET role = 'owner'
+                FROM channels c
+                WHERE cs.channel_id = c.id AND cs.user_id = c.creator_id
+                  AND cs.role <> 'owner';
 
             -- Группа: name — отображаемое имя, username — короткая ссылка-идентификатор
             -- (латиница, цифры, подчёркивание). Падает без решётки: '#user' —

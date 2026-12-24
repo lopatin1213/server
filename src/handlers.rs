@@ -561,25 +561,16 @@ impl Ctx {
         if recipient_name.starts_with('&') {
             let channel_name = recipient_name.trim_start_matches('&').to_string();
 
-            let is_owner = {
-                match self.state.db.get().await {
-                    Ok(client) => client
-                        .query_opt(
-                            "SELECT 1 FROM channels WHERE name = $1 AND creator_id = $2",
-                            &[&channel_name, &self.my_user_id],
-                        )
-                        .await
-                        .map(|opt| opt.is_some())
-                        .unwrap_or(false),
+            let can_write = self
+                .state
+                .channel_has_permission(&channel_name, &self.my_user_id, "write_message")
+                .await
+                .unwrap_or(false);
 
-                    Err(_) => false,
-                }
-            };
-
-            if !is_owner {
+            if !can_write {
                 let _ = send_system_message(
                     &self.tx,
-                    "[Система] Только владелец канала может отправлять сообщения",
+                    "[Система] Нет прав отправлять сообщения в этот канал",
                 )
                 .await;
 
@@ -1087,7 +1078,7 @@ impl Ctx {
             MSG_KIND_CHANNEL => {
                 let lookup = self.state.lookup_channel_message(msg_id).await;
 
-                let (cname, creator_id, _sender_id) = match lookup {
+                let (cname, _creator_id, _sender_id) = match lookup {
                     Ok(Some(v)) => v,
 
                     Ok(None) => {
@@ -1109,10 +1100,22 @@ impl Ctx {
                     }
                 };
 
-                if creator_id != self.my_user_id {
+                let is_sender = _sender_id == self.my_user_id;
+                let can_post = self
+                    .state
+                    .channel_has_permission(&cname, &self.my_user_id, "write_message")
+                    .await
+                    .unwrap_or(false);
+                let can_moderate = self
+                    .state
+                    .channel_has_permission(&cname, &self.my_user_id, "delete")
+                    .await
+                    .unwrap_or(false);
+                let can_edit = (is_sender && can_post) || can_moderate;
+                if !can_edit {
                     let _ = send_system_message(
                         &self.tx,
-                        "[Система] Только владелец канала может редактировать сообщения",
+                        "[Система] Нет прав редактировать сообщения в этом канале",
                     )
                     .await;
 
@@ -1861,11 +1864,21 @@ impl Ctx {
                 let lookup = self.state.lookup_channel_message(msg_id).await;
 
                 match lookup {
-                    Ok(Some((channel_name, creator_id, _sender_id))) => {
-                        if creator_id != self.my_user_id {
+                    Ok(Some((channel_name, _creator_id, sender_id))) => {
+                        let can_delete = sender_id == self.my_user_id
+                            || self
+                                .state
+                                .channel_has_permission(
+                                    &channel_name,
+                                    &self.my_user_id,
+                                    "delete",
+                                )
+                                .await
+                                .unwrap_or(false);
+                        if !can_delete {
                             let _ = send_system_message(
                                 &self.tx,
-                                "[Система] Только владелец канала может удалять сообщения",
+                                "[Система] Нет прав удалять сообщения в этом канале",
                             )
                             .await;
 
@@ -2394,8 +2407,14 @@ impl Ctx {
         let channel_id: String = row.get(0);
         let creator_id: String = row.get(1);
         let creator_username = self.state.resolve_username(&creator_id).await;
-        // Админ канала — его создатель (владелец): только ему отдаём список участников.
-        let can_manage = creator_id == self.my_user_id;
+
+        let raw_role = self
+            .state
+            .channel_role_of(&channel_name, &self.my_user_id)
+            .await
+            .unwrap_or_default();
+        let my_role = if raw_role.is_empty() { "guest" } else { raw_role.as_str() };
+        let can_manage = my_role == "owner" || my_role == "admin";
 
         let subscribed = client
             .query_opt(
@@ -2416,24 +2435,49 @@ impl Ctx {
             .map(|r| r.get(0))
             .unwrap_or(0);
 
+        const ALL_PERMS: [&str; 5] = ["write_message", "pin", "profile", "delete", "promote"];
+        let raw_perms = self
+            .state
+            .get_channel_permissions(&channel_name)
+            .await
+            .unwrap_or_default();
+        let find_perm = |t: &str| -> Option<Vec<String>> {
+            raw_perms
+                .iter()
+                .find(|(k, _)| k == t)
+                .map(|(_, v)| v.clone())
+        };
+        let role_user = find_perm("user")
+            .unwrap_or_else(crate::app_state::AppState::channel_default_user_permissions);
+        // У админа канала база та же, что у подписчика, плюс право писать.
+        let role_admin: Vec<String> = find_perm("admin").unwrap_or_else(|| {
+            let mut v = role_user.clone();
+            if !v.iter().any(|p| p == "write_message") {
+                v.push("write_message".to_string());
+            }
+            v
+        });
+
         let mut members_json: Vec<serde_json::Value> = Vec::new();
         if can_manage {
-            match client
-                .query(
-                    "SELECT user_id FROM channel_subscribers WHERE channel_id = $1 \
-                     ORDER BY subscribed_at, user_id",
-                    &[&channel_id],
-                )
-                .await
-            {
+            match self.state.get_channel_roles_with_id(&channel_name).await {
                 Ok(rows) => {
-                    for r in rows {
-                        let uid: String = r.get(0);
-                        let username = self.state.resolve_username(&uid).await;
-                        let role = if uid == creator_id { "owner" } else { "subscriber" };
+                    for (username, user_id, role) in rows {
+                        let personal = find_perm(&user_id);
+                        let effective: Vec<String> = if role == "owner" {
+                            ALL_PERMS.iter().map(|s| s.to_string()).collect()
+                        } else if let Some(list) = personal.clone() {
+                            list
+                        } else if role == "admin" {
+                            role_admin.clone()
+                        } else {
+                            role_user.clone()
+                        };
                         members_json.push(json!({
                             "username": username,
                             "role": role,
+                            "personal": personal.is_some(),
+                            "permissions": effective,
                         }));
                     }
                 }
@@ -2445,14 +2489,6 @@ impl Ctx {
             }
         }
 
-        let my_role = if can_manage {
-            "owner"
-        } else if subscribed {
-            "subscriber"
-        } else {
-            "guest"
-        };
-
         let payload = json!({
             "channel": channel_name,
             "name": channel_name,
@@ -2462,6 +2498,10 @@ impl Ctx {
             "is_subscribed": subscribed,
             "members_count": members_count,
             "members": members_json,
+            "roles": {
+                "admin": role_admin,
+                "user": role_user,
+            },
         });
 
         let bytes = payload.to_string().into_bytes();

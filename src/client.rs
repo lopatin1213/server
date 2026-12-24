@@ -158,10 +158,14 @@ impl Ctx {
                                 Err(e) => format!("[Система] Ошибка: {}", e),
                             },
                             "c" => match state.lookup_channel_message(msg_id).await {
-                                Ok(Some((channel, creator, _sender))) => {
-                                    if creator != my_user_id.to_string() {
-                                        "[Система] Закреплять сообщения может только владелец канала"
-                                        .to_string()
+                                Ok(Some((channel, _creator, _sender))) => {
+                                    let allowed = state
+                                        .channel_has_permission(&channel, my_user_id, "pin")
+                                        .await
+                                        .unwrap_or(false);
+                                    if !allowed {
+                                        "[Система] Нет прав закреплять сообщения в этом канале"
+                                            .to_string()
                                     } else {
                                         match state.pin_channel_message(msg_id).await {
                                             Ok(_) => format!(
@@ -691,6 +695,157 @@ impl Ctx {
                     }
                 }
             }
+            "/channel_promote" | "/channel_demote" => {
+                let is_promote = cmd_name == "/channel_promote";
+                if args.len() < 2 {
+                    format!(
+                        "[Система] Использование: {} <канал> <@пользователь>",
+                        cmd_name
+                    )
+                } else {
+                    let target_name = args[args.len() - 1].trim_start_matches('@').to_string();
+                    let channel_name = args[..args.len() - 1].join(" ");
+                    let my_role = state
+                        .channel_role_of(&channel_name, my_user_id)
+                        .await
+                        .unwrap_or_default();
+                    let allowed = my_role == "owner"
+                        || (my_role == "admin"
+                            && state
+                                .channel_has_permission(&channel_name, my_user_id, "promote")
+                                .await
+                                .unwrap_or(false));
+                    if !allowed {
+                        "[Система] Нет прав управлять администрацией канала".to_string()
+                    } else {
+                        match state.find_user_id_by_username(&target_name).await {
+                            Ok(Some(uid)) => {
+                                let role = if is_promote { "admin" } else { "subscriber" };
+                                match state.set_channel_role(&channel_name, &uid, role).await {
+                                    Ok(_) => format!(
+                                        "[Система] @{} {} в канале {}",
+                                        target_name,
+                                        if is_promote {
+                                            "назначен админом"
+                                        } else {
+                                            "больше не админ"
+                                        },
+                                        channel_name
+                                    ),
+                                    Err(e) => format!("[Система] Ошибка: {}", e),
+                                }
+                            }
+                            Ok(None) => "[Система] Пользователь не найден".to_string(),
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                }
+            }
+            "/channel_permission" => {
+                if args.len() < 4 {
+                    "[Система] Использование: /channel_permission <канал> <@user|user> <право> <on|off>"
+                        .to_string()
+                } else {
+                    let len = args.len();
+                    let channel_name = args[..len - 3].join(" ");
+                    let subject = args[len - 3].to_string();
+                    let permission = args[len - 2].to_string();
+                    let enabled =
+                        matches!(args[len - 1].to_lowercase().as_str(), "on" | "1" | "true");
+                    let my_role = state
+                        .channel_role_of(&channel_name, my_user_id)
+                        .await
+                        .unwrap_or_default();
+                    let allowed = my_role == "owner"
+                        || (my_role == "admin"
+                            && state
+                                .channel_has_permission(&channel_name, my_user_id, "promote")
+                                .await
+                                .unwrap_or(false));
+                    if !allowed {
+                        "[Система] Нет прав изменять права канала".to_string()
+                    } else {
+                        let permission_type = if subject.eq_ignore_ascii_case("user") {
+                            Ok("user".to_string())
+                        } else {
+                            match state
+                                .find_user_id_by_username(subject.trim_start_matches('@'))
+                                .await
+                            {
+                                Ok(Some(uid)) => Ok(uid),
+                                Ok(None) => Err("Пользователь не найден".to_string()),
+                                Err(e) => Err(e),
+                            }
+                        };
+                        match permission_type {
+                            Ok(pt) => match state
+                                .set_channel_permission(&channel_name, &pt, &permission, enabled)
+                                .await
+                            {
+                                Ok(_) => format!(
+                                    "[Система] Право {} для {} в канале {}: {}",
+                                    permission,
+                                    subject,
+                                    channel_name,
+                                    if enabled { "включено" } else { "выключено" }
+                                ),
+                                Err(e) => format!("[Система] Ошибка: {}", e),
+                            },
+                            Err(e) => format!("[Система] Ошибка: {}", e),
+                        }
+                    }
+                }
+            }
+            "/channel_permissions" => {
+                if args.is_empty() {
+                    "[Система] Использование: /channel_permissions <канал>".to_string()
+                } else {
+                    let channel_name = args.join(" ");
+                    match state.get_channel_permissions(&channel_name).await {
+                        Ok(list) => {
+                            if list.is_empty() {
+                                format!("[Система] В канале {} прав не задано", channel_name)
+                            } else {
+                                let parts: Vec<String> = list
+                                    .iter()
+                                    .map(|(t, p)| format!("{}: [{}]", t, p.join(", ")))
+                                    .collect();
+                                format!(
+                                    "[Система] Права канала {}: {}",
+                                    channel_name,
+                                    parts.join(" ; ")
+                                )
+                            }
+                        }
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
+            "/channel_roles" => {
+                if args.is_empty() {
+                    "[Система] Использование: /channel_roles <канал>".to_string()
+                } else {
+                    let channel_name = args.join(" ");
+                    match state.get_channel_roles_with_id(&channel_name).await {
+                        Ok(list) => {
+                            if list.is_empty() {
+                                format!("[Система] В канале {} нет подписчиков", channel_name)
+                            } else {
+                                let parts: Vec<String> = list
+                                    .iter()
+                                    .map(|(u, _, r)| format!("@{} ({})", u, r))
+                                    .collect();
+                                format!(
+                                    "[Система] Роли канала {}: {}",
+                                    channel_name,
+                                    parts.join(", ")
+                                )
+                            }
+                        }
+                        Err(e) => format!("[Система] Ошибка: {}", e),
+                    }
+                }
+            }
             "/groupmembers" => {
                 if args.is_empty() {
                     "[Система] Использование: /groupmembers <#username>".to_string()
@@ -814,7 +969,29 @@ impl Ctx {
                 let mut out = Vec::new();
                 for (name, cid, sub) in raw {
                     let creator_name = state.resolve_username(&cid).await;
-                    out.push(format!("{}|{}|{}", name, creator_name, if sub { "1" } else { "0" }));
+                    let role_raw = state
+                        .channel_role_of(&name, &uid)
+                        .await
+                        .unwrap_or_default();
+                    let role = if role_raw.is_empty() { "guest".to_string() } else { role_raw };
+                    let mut perms: Vec<&str> = Vec::new();
+                    for p in ["write_message", "pin", "profile", "delete", "promote"] {
+                        if state
+                            .channel_has_permission(&name, &uid, p)
+                            .await
+                            .unwrap_or(false)
+                        {
+                            perms.push(p);
+                        }
+                    }
+                    out.push(format!(
+                        "{}|{}|{}|{}|{}",
+                        name,
+                        creator_name,
+                        if sub { "1" } else { "0" },
+                        role,
+                        perms.join(",")
+                    ));
                 }
                 Ok(out)
             }.await;
